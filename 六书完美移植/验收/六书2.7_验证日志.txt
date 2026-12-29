@@ -39,7 +39,7 @@ done bad= 0
 ===== 4. go vet =====
 退出码=0
 ===== 5. GL 冒烟 =====
-ok  	iliushu	0.218s
+ok  	liushu	0.218s
 ===== 6. 原生产物检查 =====
 /tmp/elf27_final: ELF 64-bit LSB executable, x86-64, version 1 (SYSV), statically linked, Go BuildID=ilh2gNHV1n7mIvI-u29n/_5F-gVVK_w3sZu8DSjQf/543Sq5sLReap4XmuILwW/fQVQ8YCz7aGcei3EEnnJ, with debug_info, not stripped
 -rwxr-xr-x 1 user user 4375823 Dec 29 21:16 /tmp/elf27_final
