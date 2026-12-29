@@ -419,7 +419,7 @@ func bFloor(ev *Evaluator, args []Value) Value {
 	return math.Trunc(mustNum(args[0], "取整() 的参数"))
 }
 
-funcbSqrt(ev *Evaluator, args []Value) Value {
+func bSqrt(ev *Evaluator, args []Value) Value {
 	argc("平方根", args, 1, 1)
 	x := mustNum(args[0], "平方根() 的参数")
 	if x < 0 {
@@ -529,7 +529,7 @@ var builtins = map[string]func(*Evaluator, []Value) Value{
 	"范围": bRange, "附加": bAppend, "插入": bInsert, "删除": bDelete,
 	"移出": bPop, "排序": bSort, "反转": bReverse, "切片": bSlice,
 	"查找": bFind, "包含": bContains, "求和": bSum, "最大": bMax,
-	"最小": bMin, "绝对": bAbs, "取整": bFloor, "平方根":bSqrt,
+	"最小": bMin, "绝对": bAbs, "取整": bFloor, "平方根": bSqrt,
 	"随机": bRandom, "时间": bTime, "类型": bType, "字符": bChr,
 	"编码": bOrd, "读文": bReadFile, "写文": bWriteFile,
 	"版本": bVersion, "引擎版本": bEngineVersion, "版本比较": bCompareVer,
