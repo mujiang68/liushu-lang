@@ -288,7 +288,7 @@ func applyPlayerInfoUpdate(ns *NetSession, payload []byte) (int, error) {
 					if err != nil {
 						return added, err
 					}
-					 signed, err := cc.boolean()
+					signed, err := cc.boolean()
 					if err != nil {
 						return added, err
 					}
