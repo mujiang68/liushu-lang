@@ -1,0 +1,52 @@
+== 版本 ==
+六书 2.5 ｜ 引擎 2.5.0 ｜ 比特格式 1
+== 2.5 新增测试（解释器 + 原生） ==
+通过  ../../六书文档/六书2.5_模块系统测试.ls（模块系统测试全部通过）
+通过  ../../六书文档/六书2.5_扩展协议测试.ls（扩展协议测试通过）
+通过  ../../六书文档/示例库/几何/测试.ls（示例库 几何 测试通过）
+通过  ../../六书文档/示例库/统计/测试.ls（示例库 统计 测试通过）
+原生编译后运行：
+/tmp/t25mod2  模块系统测试全部通过 rc=0
+/tmp/t25ext   扩展协议测试通过 rc=0
+/tmp/t25geo2  示例库 几何 测试通过 rc=0
+/tmp/t25stat2 示例库 统计 测试通过 rc=0
+原生产物自包含验证：临时移走 六书2.5_测试模块/、六书库/、示例库/ 后在 /tmp 运行上述产物，全部仍通过（模块源码已内嵌进原生产物）。
+== 2.1–2.4 回归（解释器 + 原生） ==
+六书2.1_新特性测试.ls interp=PASS native=PASS
+六书2.1_原生综合测试.ls interp=PASS native=PASS
+六书2.2_接口测试.ls interp=PASS native=PASS
+六书2.2_匹配测试.ls interp=PASS native=PASS
+六书2.2_异常测试.ls interp=PASS native=PASS
+六书2.2_边界测试.ls interp=PASS native=PASS
+六书2.2_进阶边界测试.ls interp=PASS native=PASS
+六书2.2_默认值作用域测试.ls interp=PASS native=PASS
+六书2.3_常量与解构测试.ls interp=PASS native=PASS
+六书2.4_运算符重载测试.ls interp=PASS native=PASS
+六书2.4_运算符重载补充测试.ls interp=PASS native=PASS
+六书2.1_原生基准.ls interp=PASS（解释器 1.72~1.76s；同机 2.4 基线 1.75~1.80s，无回归）
+== 旧 1.x 兼容 ==
+核心测试.ls 解释器通过（原生编译命中既有限制：尝试/捕获里跳出外层；2.4 基线同样报错）
+成绩管理.ls 解释器通过（同上既有限制）
+类与对象.ls 解释器通过；原生编译运行通过
+== 联机脚本语法检查 ==
+通过 联机主程序.ls / 多人实机.ls / 多人队友.ls / 联机方块同步.ls
+== GL / 窗口冒烟 ==
+xvfb-run -a go test -run 'TestGLSmoke|TestWindowSmoke' -count=1 → ok liushu 0.195s
+== go vet ==
+go vet ./... 无输出
+== 随机差分泛测（解释器 vs 原生） ==
+30 个随机程序（变量/算术/遍历/若-否则）比较输出：done bad= 0
+== CLI 脚手架 / 搜索路径 ==
+--新建库 我的库 → 生成 六书包.json / 主.ls / 测试.ls；脚手架测试 解释器+原生 通过；重名目录 rc=1
+--库路径 → 列出 当前目录 / 六书路径 环境变量 / 六书库 / 标准库 及存在情况
+env 六书路径=/tmp/cli25/extern 运行 引入 "外部库" 为 外 → 输出 42（rc=0）
+== 外部扩展实测 ==
+Python（六书扩展.py + 数学扩展.py + 自杀扩展.py）：解释器、原生产物均调用通过
+Node（六书扩展.mjs + 文本扩展.mjs）：通过
+C++（示例_C++.cpp，g++ 11.4 编译为 示例_C++）：被引擎调用通过
+Java（示例_Java.java）/ Rust（示例_Rust.rs）：仅提供源码（本机无 javac/rustc，未实测）
+== 基准 / 原生 ==
+原生 1e7 累加：0.006~0.007s（3 次）
+/tmp/bench25: ELF 64-bit LSB executable, x86-64, statically linked，约 4.32 MB（带模块/扩展支持）
+== 备注 ==
+原生模块由内嵌求值器在引入语句原位置加载（独立环境、缓存共享、循环检测、尝试/捕获语义与解释器一致），源码编译期内嵌；主程序核心代码仍走 AOT 与 float64 特化。
