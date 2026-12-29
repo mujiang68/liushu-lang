@@ -942,7 +942,7 @@ func (g *nativeGen) tryIntWhile(x *WhileStmt, sc *nScope, ind string) (string, b
 	fmt.Fprintf(&sb, "%s\t\t\tif %s > 0 {\n", ind, nName)
 	fmt.Fprintf(&sb, "%s\t\t\t\t%s := %s + (%s-1)*%d\n", ind, ie, i0, nName, delta)
 	fmt.Fprintf(&sb, "%s\t\t\t\t%s := math.Abs(float64(%s))\n", ind, aie, ie)
-	fmt.Fprintf(&sb, "%s\t\t\t\tif %s > %s {\n%s\t\t\t\t%s = %s\n%s\t\t\t}\n", ind, aie, mx, ind, mx, aie, ind)
+	fmt.Fprintf(&sb, "%s\t\t\t\tif %s > %s {\n%s\t\t\t\t\t%s = %s\n%s\t\t\t\t}\n", ind, aie, mx, ind, mx, aie, ind)
 	fmt.Fprintf(&sb, "%s\t\t\t}\n", ind)
 
 	var boundChecks []string
