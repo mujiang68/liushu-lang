@@ -754,7 +754,7 @@ func pumpNetScene(sc *Scene, maxPackets int, waitMS int) netPumpStats {
 			}
 			if !ns.PlayerLoaded {
 				ns.PlayerLoaded = true
-					_ = ns.sendPacket(44, nil) // 客户端报告地形已加载
+				_ = ns.sendPacket(44, nil) // 客户端报告地形已加载
 			}
 		case 12: // chunk batch start：无需处理
 		case 94: // set chunk cache center
