@@ -470,7 +470,7 @@ func (g *nativeGen) emitTypedBool(e Expr, vars map[string]bool, callees map[stri
 		case "&&", "||":
 			return "(" + g.emitTypedBool(x.L, vars, callees) + " " + x.Op + " " + g.emitTypedBool(x.R, vars, callees) + ")"
 		case "==", "!=", "<", "<=", ">", ">=":
-			if (x.Op == "==" || x.Op == "!") && typedExprKind(x.L, vars, callees) == 2 {
+			if (x.Op == "==" || x.Op == "!=") && typedExprKind(x.L, vars, callees) == 2 {
 				return "(" + g.emitTypedBool(x.L, vars, callees) + " " + x.Op + " " + g.emitTypedBool(x.R, vars, callees) + ")"
 			}
 			return "(" + g.emitTypedNum(x.L, callees) + " " + x.Op + " " + g.emitTypedNum(x.R, callees) + ")"
