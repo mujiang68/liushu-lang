@@ -39,7 +39,7 @@ done bad= 0
 ===== 4. go vet =====
 退出码=0
 ===== 5. GL 冒烟 =====
-ok  	liushu	0.218s
+ok  	iliushu	0.218s
 ===== 6. 原生产物检查 =====
 /tmp/elf27_final: ELF 64-bit LSB executable, x86-64, version 1 (SYSV), statically linked, Go BuildID=ilh2gNHV1n7mIvI-u29n/_5F-gVVK_w3sZu8DSjQf/543Sq5sLReap4XmuILwW/fQVQ8YCz7aGcei3EEnnJ, with debug_info, not stripped
 -rwxr-xr-x 1 user user 4375823 Dec 29 21:16 /tmp/elf27_final
@@ -90,3 +90,17 @@ ok  	liushu	0.218s
 - 表中每格为 `min / median`（秒）。
 - sum_i / fib / list_dict / object 为整数语义；sum_f / module 为 float64/double 语义，与六书数字同源。
 - 校验值不一致或编译失败的负载，见 results_2.6.json 的 errors 字段。
+
+===== 9. native.go 机械拆分后的复验（2026-12-29，功能逻辑零改动）=====
+原因：GitHub MCP 单文件内联通道无法可靠传输 78,903 B 的 native.go（含大量转义与原始字符串）。
+做法：按顶层声明边界拆为同包 6 文件（native.go 17063 B / native_runtime.go 13375 B / native_codegen.go 19793 B /
+native_stmt.go 12949 B / native_expr.go 6750 B / native_expr2.go 9273 B），备份原文件于 工作区/2.7/tmp/native_2.7_unsplit.go。
+复验：
+- `go build -o bin/六书_linux .` 成功；`go vet ./...` 退出 0。
+- `bash 工作区/2.7/run_matrix27.sh` → ALL_PASS（2.1–2.4 11 项、2.5 4 项、2.6 4 项、2.7 语义测试、原生基准和值一致）。
+- `python3 工作区/2.7/fuzz27.py` → 40 programs, bad=0。
+- `xvfb-run -a go test -run 'TestGLSmoke|TestWindowSmoke' -count=1 .` → ok liushu 0.227s。
+- 重新 `--原生编译 六书2.1_原生基准.ls /tmp/elf27_split`：ELF 64-bit LSB executable, x86-64, statically linked；ldd: not a dynamic executable；
+  体积 4,375,823 B；运行输出 `你好，原生六书！` / `和=50000005000000 耗时=0`；`--版本` 仍为 `六书 2.7 ｜ 引擎 2.7.0 ｜ 比特格式 1`。
+- 轻载单独复测（15 次 wall）：sum_i 原生 min 0.00236s / median 0.00280s；sum_f 原生 min 0.00229s / median 0.00259s；
+  同批 Rust sum_i 0.00172s、sum_f 0.00846s、fib(32) 0.00855s；Go 对应 0.00526s / 0.00874s / 0.01361s。
