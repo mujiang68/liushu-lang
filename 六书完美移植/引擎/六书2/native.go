@@ -121,13 +121,15 @@ func nativeCompileFile(input, output string) error {
 	if err != nil {
 		return err
 	}
-	preamble, kept, err := nativePrepareModules(expanded, filepath.Dir(absIn))
+	g := &nativeGen{varIDs: map[string]string{}, aotPending: map[string]*nAotModule{}}
+	preamble, kept, err := nativePrepareModules(expanded, filepath.Dir(absIn), g)
 	if err != nil {
 		return err
 	}
 
-	g := &nativeGen{varIDs: map[string]string{}}
 	g.prepareTyped(kept)
+	g.prepareFastClasses(kept)
+	g.prepareAotModules(kept)
 	topBody := preamble + g.genTop(kept)
 	var out bytes.Buffer
 	out.WriteString("package main\n\n")
@@ -287,7 +289,7 @@ type nModInfo struct {
 // 同时把这些模块（以及它们内部引入的模块/旧式引入文件）的源码收集进 preamble，
 // 生成到 nMain 开头填进内嵌表 —— 原生产物运行时不依赖磁盘上的 .ls 文件。
 // 不在此 hoist 模块：尝试/捕获块内的引入要按原位置执行，失败也要能被接住。
-func nativePrepareModules(b *Block, baseDir string) (string, *Block, error) {
+func nativePrepareModules(b *Block, baseDir string, g *nativeGen) (string, *Block, error) {
 	embeddedSrc := map[string]string{}
 	embeddedByAbs := map[string]resolvedModule{}
 	embeddedResolved := map[string]resolvedModule{}
@@ -376,6 +378,11 @@ func nativePrepareModules(b *Block, baseDir string) (string, *Block, error) {
 				if !strings.HasPrefix(n, "_") {
 					info.exports[n] = true
 				}
+			}
+		}
+		if g != nil && g.aotPending != nil {
+			if spec := analyzeAotModule(prog, res.Abs, info.exports); spec != nil {
+				g.aotPending[res.Abs] = spec
 			}
 		}
 		return info
