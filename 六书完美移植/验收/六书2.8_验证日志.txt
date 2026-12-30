@@ -52,7 +52,7 @@
 五、GL / 窗口冒烟与静态检查
 ----------------------------
 - cd 六书完美移植/引擎/六书2 && xvfb-run -a go test -run 'TestGLSmoke|TestWindowSmoke' -count=1 .
-  → “ok  	liushu	0.212s”
+  → “ok  	liushu	0.136s”
 - go vet ./... → 无输出，退出码 0。
 
 六、原生产物静态 ELF 与纯净度
@@ -73,7 +73,7 @@
 八、2.8 基准套件与结果核验
 --------------------------
 - 套件：工作区/2.8/bench_suite（6 负载 × 六书解释器/六书原生 2.8/Go/Rust/C++，编译型与解释器结果校验值全部一致，无编译失败）。
-- 本轮已把最新正式二进制复制为 bench_suite/bin/六书_linux_2.8，并以 `LS_VER=2.8 BENCH_RUNS=15 python3 run_bench.py` 全量重编译（六书原生/Go/Rust/C++）并重跑 15 次，最终 results_2.8.json/md 对应最终源码。
+- 本轮已把最新正式二进制复制为 bench_suite/bin/六书_linux_2.8，并以 `LS_VER=2.8 BENCH_RUNS=15 python3 run_bench.py` 全量重编译（六书原生/Go/Rust/C++）并重跑 15 次；results_2.8.json/md 对应最终逻辑源码（之后 eval.go 仅机械拆出 eval_data.go 以适配 GitHub 单文件通道，不改任何代码生成/性能路径；拆分后已重跑 build/vet/matrix28/fuzz28/GL 全部通过）。
 - 原始数据（内部保留）：工作区/2.8/bench_suite/results_2.8.json、results_2.8.md（含原始 min/median，仅供内部复核）。
 - 对外报告（六书2.8_性能对比报告.md、六书2.8_进展报告.md、README/总索引/特性对照表）只写百分比与倍数，不写原始耗时。
 - 相对 2.7 原生（min 口径）：object 耗时下降 94.7%（18.8×）、list_dict 下降 77.0%（4.4×）、module 下降 95.0%（19.9×）；sum_i/sum_f/fib 路径未改，表观下降为回测波动，不计为优化成果。
@@ -83,6 +83,6 @@
 ----------------
 - 源码包：六书文档/六书2.8_源码_20261230.zip（含引擎源码、2.8 测试/测试模块、2.1–2.8 回归脚本、fuzz28/27/26、bench_suite 2.8、2.8 文档三件套、验证日志、云电脑记忆副本；不含二进制/凭据）。
 - 云电脑记忆：/home/user/MarvisMemory/项目/六书语言/10_任务进度.md（顶部 2026-12-30 2.8 条目）、/home/user/MarvisMemory/sessions/20261230_六书2.8性能冲刺.md、/home/user/MarvisMemory/索引.md。
-- GitHub 同步：mujiang68/liushu-lang（main），逐文件 create_or_update_file，远端 sha/size 与本地核验一致；详细记录见 工作区/2.8/github_*_sync_report.md。未操作 X99，未写入任何凭据。
+- GitHub 同步：mujiang68/liushu-lang（main），逐文件 create_or_update_file，远端 sha/size 与本地核验一致；eval.go 拆分后的最终文件同步记录见 工作区/2.8/github_sync_report*.md（最终以报告3为准）。未操作 X99，未写入任何凭据。
 
 结论：2.1–2.8 解释器+原生回归全过（ALL_PASS），2.8 语义测试逐字节一致，随机差分 106 程序 0 不一致，GL/窗口冒烟与 go vet 通过，原生产物静态 ELF 且纯净、旧语法兼容，P0 三项性能目标（对象/接口方法、列表/字典集合、模块原生 AOT）均完成并如实记录剩余差距。
