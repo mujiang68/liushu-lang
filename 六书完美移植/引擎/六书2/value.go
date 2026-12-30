@@ -41,15 +41,17 @@ func toText(v Value, nested bool) string {
 		}
 		return x
 	case *List:
-		parts := make([]string, len(x.Items))
-		for i, it := range x.Items {
-			parts[i] = toText(it, true)
+		n := x.Len()
+		parts := make([]string, n)
+		for i := 0; i < n; i++ {
+			parts[i] = toText(x.Pick(i), true)
 		}
 		return "[" + strings.Join(parts, ", ") + "]"
 	case *Dict:
-		parts := make([]string, len(x.keys))
-		for i := range x.keys {
-			parts[i] = toText(x.keys[i], true) + ": " + toText(x.vals[i], true)
+		ks, vs := x.pairs()
+		parts := make([]string, len(ks))
+		for i := range ks {
+			parts[i] = toText(ks[i], true) + ": " + toText(vs[i], true)
 		}
 		return "{" + strings.Join(parts, ", ") + "}"
 	case *Builtin:
@@ -96,9 +98,9 @@ func truthy(v Value) bool {
 	case string:
 		return len(x) > 0
 	case *List:
-		return len(x.Items) > 0
+		return x.Len() > 0
 	case *Dict:
-		return len(x.keys) > 0
+		return x.Len() > 0
 	case *Object:
 		return true
 	case *EnumVal:
@@ -137,23 +139,24 @@ func equal(a, b Value) bool {
 		return ok && x == y
 	case *List:
 		y, ok := b.(*List)
-		if !ok || len(x.Items) != len(y.Items) {
+		if !ok || x.Len() != y.Len() {
 			return false
 		}
-		for i := range x.Items {
-			if !equal(x.Items[i], y.Items[i]) {
+		for i := 0; i < x.Len(); i++ {
+			if !equal(x.Pick(i), y.Pick(i)) {
 				return false
 			}
 		}
 		return true
 	case *Dict:
 		y, ok := b.(*Dict)
-		if !ok || len(x.keys) != len(y.keys) {
+		if !ok || x.Len() != y.Len() {
 			return false
 		}
-		for i, k := range x.keys {
+		ks, vs := x.pairs()
+		for i, k := range ks {
 			v, found := y.get(k)
-			if !found || !equal(v, x.vals[i]) {
+			if !found || !equal(v, vs[i]) {
 				return false
 			}
 		}
