@@ -181,7 +181,7 @@ func bWindowPresent(ev *Evaluator, args []Value) Value {
 func bSceneSetHotbar(ev *Evaluator, args []Value) Value {
 	argc("造物_设物品栏", args, 2, 2)
 	sc := sceneArg(args[0], "造物_设物品栏")
-	items := needList(args[1], "造物_设物品栏() 的方块列表").Items
+	items := needList(args[1], "造物_设物品栏() 的方块列表").Values()
 	if len(items) > 9 {
 		errf(0, "造物_设物品栏() 最多 9 个方块（对应数字键 1-9）")
 	}
