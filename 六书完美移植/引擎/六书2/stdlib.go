@@ -122,8 +122,9 @@ func bJoin(ev *Evaluator, args []Value) Value {
 	if len(args) == 2 {
 		sep = mustStr(args[1], "合并() 的分隔符")
 	}
-	parts := make([]string, len(l.Items))
-	for i, it := range l.Items {
+	vals := l.Values()
+	parts := make([]string, len(vals))
+	for i, it := range vals {
 		parts[i] = toText(it, false)
 	}
 	return strings.Join(parts, sep)
@@ -186,7 +187,7 @@ func bExtend(ev *Evaluator, args []Value) Value {
 	argc("扩展", args, 2, 2)
 	a := needList(args[0], "扩展()")
 	b := needList(args[1], "扩展()")
-	a.Items = append(a.Items, b.Items...)
+	a.Items = append(a.Values(), b.Values()...)
 	return a
 }
 
@@ -194,7 +195,7 @@ func bUnique(ev *Evaluator, args []Value) Value {
 	argc("去重", args, 1, 1)
 	l := needList(args[0], "去重()")
 	out := []Value{}
-	for _, it := range l.Items {
+	for _, it := range l.Values() {
 		dup := false
 		for _, seen := range out {
 			if equal(seen, it) {
@@ -213,7 +214,7 @@ func bCount(ev *Evaluator, args []Value) Value {
 	argc("计数", args, 2, 2)
 	l := needList(args[0], "计数()")
 	n := 0
-	for _, it := range l.Items {
+	for _, it := range l.Values() {
 		if equal(it, args[1]) {
 			n++
 		}
@@ -225,13 +226,15 @@ func bCopy(ev *Evaluator, args []Value) Value {
 	argc("复制", args, 1, 1)
 	switch x := args[0].(type) {
 	case *List:
-		items := make([]Value, len(x.Items))
-		copy(items, x.Items)
+		xs := x.Values()
+		items := make([]Value, len(xs))
+		copy(items, xs)
 		return &List{Items: items}
 	case *Dict:
 		d := NewDict()
-		for i, k := range x.keys {
-			d.set(k, x.vals[i])
+		ks, vs := x.pairs()
+		for i, k := range ks {
+			d.set(k, vs[i])
 		}
 		return d
 	}
@@ -242,9 +245,9 @@ func bFlatten(ev *Evaluator, args []Value) Value {
 	argc("展平", args, 1, 1)
 	l := needList(args[0], "展平()")
 	out := []Value{}
-	for _, it := range l.Items {
+	for _, it := range l.Values() {
 		if inner, ok := it.(*List); ok {
-			out = append(out, inner.Items...)
+			out = append(out, inner.Values()...)
 		} else {
 			out = append(out, it)
 		}
@@ -255,8 +258,9 @@ func bFlatten(ev *Evaluator, args []Value) Value {
 func bMap(ev *Evaluator, args []Value) Value {
 	argc("映射", args, 2, 2)
 	l := needList(args[0], "映射()")
-	out := make([]Value, len(l.Items))
-	for i, it := range l.Items {
+	vals := l.Values()
+	out := make([]Value, len(vals))
+	for i, it := range vals {
 		out[i] = ev.callValue(args[1], []Value{it}, 0)
 	}
 	return &List{Items: out}
@@ -266,7 +270,7 @@ func bFilter(ev *Evaluator, args []Value) Value {
 	argc("过滤", args, 2, 2)
 	l := needList(args[0], "过滤()")
 	out := []Value{}
-	for _, it := range l.Items {
+	for _, it := range l.Values() {
 		if truthy(ev.callValue(args[1], []Value{it}, 0)) {
 			out = append(out, it)
 		}
@@ -278,7 +282,7 @@ func bReduce(ev *Evaluator, args []Value) Value {
 	argc("归约", args, 3, 3)
 	l := needList(args[0], "归约()")
 	acc := args[1]
-	for _, it := range l.Items {
+	for _, it := range l.Values() {
 		acc = ev.callValue(args[2], []Value{acc, it}, 0)
 	}
 	return acc
@@ -294,25 +298,28 @@ func bNewDict(ev *Evaluator, args []Value) Value {
 func bKeys(ev *Evaluator, args []Value) Value {
 	argc("键集", args, 1, 1)
 	d := mustDict(args[0], "键集()")
-	items := make([]Value, len(d.keys))
-	copy(items, d.keys)
+	ks, _ := d.pairs()
+	items := make([]Value, len(ks))
+	copy(items, ks)
 	return &List{Items: items}
 }
 
 func bValues(ev *Evaluator, args []Value) Value {
 	argc("值集", args, 1, 1)
 	d := mustDict(args[0], "值集()")
-	items := make([]Value, len(d.vals))
-	copy(items, d.vals)
+	_, vs := d.pairs()
+	items := make([]Value, len(vs))
+	copy(items, vs)
 	return &List{Items: items}
 }
 
 func bItems(ev *Evaluator, args []Value) Value {
 	argc("条目", args, 1, 1)
 	d := mustDict(args[0], "条目()")
-	items := make([]Value, len(d.keys))
-	for i := range d.keys {
-		items[i] = &List{Items: []Value{d.keys[i], d.vals[i]}}
+	ks, vs := d.pairs()
+	items := make([]Value, len(ks))
+	for i := range ks {
+		items[i] = &List{Items: []Value{ks[i], vs[i]}}
 	}
 	return &List{Items: items}
 }
@@ -348,6 +355,7 @@ func bDictDel(ev *Evaluator, args []Value) Value {
 	if !isHashable(args[1]) {
 		errf(0, "列表和字典不能当字典的键")
 	}
+	d.materialize()
 	i, ok := d.idx[args[1]]
 	if !ok {
 		return nil
@@ -367,11 +375,13 @@ func bMergeDict(ev *Evaluator, args []Value) Value {
 	a := mustDict(args[0], "合并字典()")
 	b := mustDict(args[1], "合并字典()")
 	d := NewDict()
-	for i, k := range a.keys {
-		d.set(k, a.vals[i])
+	aks, avs := a.pairs()
+	for i, k := range aks {
+		d.set(k, avs[i])
 	}
-	for i, k := range b.keys {
-		d.set(k, b.vals[i])
+	bks, bvs := b.pairs()
+	for i, k := range bks {
+		d.set(k, bvs[i])
 	}
 	return d
 }
@@ -398,8 +408,9 @@ func valueToJSON(v Value) (any, error) {
 	case nil, bool, float64, string:
 		return x, nil
 	case *List:
-		out := make([]any, len(x.Items))
-		for i, it := range x.Items {
+		vals := x.Values()
+		out := make([]any, len(vals))
+		for i, it := range vals {
 			c, err := valueToJSON(it)
 			if err != nil {
 				return nil, err
@@ -409,12 +420,13 @@ func valueToJSON(v Value) (any, error) {
 		return out, nil
 	case *Dict:
 		out := map[string]any{}
-		for i, k := range x.keys {
+		ksv, vsv := x.pairs()
+		for i, k := range ksv {
 			ks, ok := k.(string)
 			if !ok {
 				errf(0, "数据文本的字典键只能是文字，得到的是 %s", toText(k, true))
 			}
-			c, err := valueToJSON(x.vals[i])
+			c, err := valueToJSON(vsv[i])
 			if err != nil {
 				return nil, err
 			}
@@ -424,7 +436,8 @@ func valueToJSON(v Value) (any, error) {
 	case *Object:
 		out := map[string]any{}
 		for _, name := range x.Class.FieldOrder {
-			c, err := valueToJSON(x.Fields[name])
+			fv, _ := x.getField(name)
+			c, err := valueToJSON(fv)
 			if err != nil {
 				return nil, err
 			}
@@ -740,8 +753,7 @@ func bHasField(ev *Evaluator, args []Value) Value {
 	argc("有属性", args, 2, 2)
 	o := mustObject(args[0], "有属性()")
 	name := mustStr(args[1], "有属性() 的属性名")
-	_, ok := o.Fields[name]
-	return ok
+	return o.hasField(name)
 }
 
 func bFieldNames(ev *Evaluator, args []Value) Value {
@@ -896,8 +908,9 @@ func bSortBy(ev *Evaluator, args []Value) Value {
 	default:
 		errf(0, "排序按() 的第二个参数必须是比较函数（比如 法(甲, 乙)：甲 - 乙）")
 	}
-	items := make([]Value, len(l.Items))
-	copy(items, l.Items)
+	lvals := l.Values()
+	items := make([]Value, len(lvals))
+	copy(items, lvals)
 	sort.SliceStable(items, func(i, j int) bool {
 		r := ev.callValue(cmp, []Value{items[i], items[j]}, 0)
 		f, ok := asNum(r)
