@@ -119,17 +119,22 @@ func b3DDrawBatch(ev *Evaluator, args []Value) Value {
 	if len(args) == 2 {
 		maxDist = mustNum(args[1], "三维画方块表() 的最远距离")
 	}
-	blocks := make([]voxelBlock, 0, len(l.Items))
-	for i, it := range l.Items {
+	lv := l.Values()
+	blocks := make([]voxelBlock, 0, len(lv))
+	for i, it := range lv {
 		row, ok := it.(*List)
-		if !ok || len(row.Items) < 5 {
+		rv := []Value(nil)
+		if ok {
+			rv = row.Values()
+		}
+		if !ok || len(rv) < 5 {
 			errf(0, "三维画方块表() 的第 %d 项格式不对，应该是一个 5 元列表 [横, 纵, 深, 材质, 遮罩]", i+1)
 		}
-		x, ok1 := asNum(row.Items[0])
-		y, ok2 := asNum(row.Items[1])
-		z, ok3 := asNum(row.Items[2])
-		m, ok4 := asNum(row.Items[3])
-		f, ok5 := asNum(row.Items[4])
+		x, ok1 := asNum(rv[0])
+		y, ok2 := asNum(rv[1])
+		z, ok3 := asNum(rv[2])
+		m, ok4 := asNum(rv[3])
+		f, ok5 := asNum(rv[4])
 		if !(ok1 && ok2 && ok3 && ok4 && ok5) {
 			errf(0, "三维画方块表() 的第 %d 项里有不是数字的值", i+1)
 		}
