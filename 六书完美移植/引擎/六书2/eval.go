@@ -17,6 +17,63 @@ type Value = any
 
 type List struct {
 	Items []Value
+	// 2.8 数值列表快路径：NumOnly=true 时元素全部以 float64 存在 Nums 里（不装箱）。
+	// 一旦混入非数字或需要被通用代码直接读取，就 materialize 回 Items 并关闭 NumOnly。
+	Nums    []float64
+	NumOnly bool
+}
+
+func (l *List) Len() int {
+	if l.NumOnly {
+		return len(l.Nums)
+	}
+	return len(l.Items)
+}
+
+// materialize 把数值快路径转回通用 Items 表示（保持元素类型 float64）。
+func (l *List) materialize() []Value {
+	if !l.NumOnly {
+		return l.Items
+	}
+	items := make([]Value, len(l.Nums))
+	for i, x := range l.Nums {
+		items[i] = x
+	}
+	l.Items = items
+	l.Nums = nil
+	l.NumOnly = false
+	return l.Items
+}
+
+func (l *List) Values() []Value { return l.materialize() }
+
+func (l *List) Pick(i int) Value {
+	if l.NumOnly {
+		return l.Nums[i]
+	}
+	return l.Items[i]
+}
+
+func (l *List) SetAt(i int, v Value) {
+	if l.NumOnly {
+		if f, ok := v.(float64); ok {
+			l.Nums[i] = f
+			return
+		}
+		l.materialize()
+	}
+	l.Items[i] = v
+}
+
+func (l *List) AppendVal(v Value) {
+	if l.NumOnly {
+		if f, ok := v.(float64); ok {
+			l.Nums = append(l.Nums, f)
+			return
+		}
+		l.materialize()
+	}
+	l.Items = append(l.Items, v)
 }
 
 // Dict 是保持插入顺序的字典。
@@ -24,13 +81,82 @@ type Dict struct {
 	keys []Value
 	vals []Value
 	idx  map[any]int
+	// 2.8 数值字典快路径：NumOnly=true 时键值都是 float64，分别存在 nkeys/nvals，配合 float64 map。
+	nkeys   []float64
+	nvals   []float64
+	nidx    map[float64]int
+	NumOnly bool
 }
 
 func NewDict() *Dict {
 	return &Dict{idx: map[any]int{}}
 }
 
+func NewNumDict() *Dict {
+	return &Dict{nidx: map[float64]int{}, NumOnly: true}
+}
+func (d *Dict) nset(k, v float64) {
+	if i, ok := d.nidx[k]; ok {
+		d.nvals[i] = v
+		return
+	}
+	d.nidx[k] = len(d.nkeys)
+	d.nkeys = append(d.nkeys, k)
+	d.nvals = append(d.nvals, v)
+}
+
+func (d *Dict) nget(k float64) (float64, bool) {
+	if !d.NumOnly {
+		return 0, false
+	}
+	i, ok := d.nidx[k]
+	if !ok {
+		return 0, false
+	}
+	return d.nvals[i], true
+}
+
+func (d *Dict) Len() int {
+	if d.NumOnly {
+		return len(d.nkeys)
+	}
+	return len(d.keys)
+}
+
+func (d *Dict) materialize() {
+	if !d.NumOnly {
+		return
+	}
+	keys := make([]Value, len(d.nkeys))
+	vals := make([]Value, len(d.nvals))
+	idx := make(map[any]int, len(d.nkeys))
+	for i, k := range d.nkeys {
+		keys[i] = k
+		vals[i] = d.nvals[i]
+		idx[k] = i
+	}
+	d.keys, d.vals, d.idx = keys, vals, idx
+	d.nkeys, d.nvals, d.nidx = nil, nil, nil
+	d.NumOnly = false
+}
+
+func (d *Dict) pairs() ([]Value, []Value) {
+	d.materialize()
+	return d.keys, d.vals
+}
+
 func (d *Dict) get(k any) (Value, bool) {
+	if d.NumOnly {
+		f, ok := k.(float64)
+		if !ok {
+			return nil, false
+		}
+		i, ok := d.nidx[f]
+		if !ok {
+			return nil, false
+		}
+		return d.nvals[i], true
+	}
 	i, ok := d.idx[k]
 	if !ok {
 		return nil, false
@@ -39,6 +165,21 @@ func (d *Dict) get(k any) (Value, bool) {
 }
 
 func (d *Dict) set(k any, v Value) {
+	if d.NumOnly {
+		fk, okk := k.(float64)
+		fv, okv := v.(float64)
+		if okk && okv {
+			if i, ok := d.nidx[fk]; ok {
+				d.nvals[i] = fv
+				return
+			}
+			d.nidx[fk] = len(d.nkeys)
+			d.nkeys = append(d.nkeys, fk)
+			d.nvals = append(d.nvals, fv)
+			return
+		}
+		d.materialize()
+	}
 	if i, ok := d.idx[k]; ok {
 		d.vals[i] = v
 		return
@@ -84,6 +225,7 @@ type Class struct {
 	Defaults   map[string]Expr
 	Methods    map[string]*UserFunc
 	Closure    *Env
+	FieldIdx   map[string]int // 2.8：对象字段固定槽位（供原生数值对象/直接方法调用快路径使用）
 }
 
 // SuperProxy 绑定到当前对象和「定义该方法的类的父类」，让方法里可以用「父.方法(...)」。
@@ -96,6 +238,87 @@ type SuperProxy struct {
 type Object struct {
 	Class  *Class
 	Fields map[string]Value
+	// 2.8 数值对象快路径：Fields 为 nil 时，声明的属性存在 Nums 固定槽位里（不装箱、不查 map）。
+	// 一旦有非数字写入或通用代码需要 Fields，就 demote 回普通 map 表示，Fast 置 false。
+	Fast bool
+	Nums [4]float64
+}
+
+const nFastMaxFields = 4
+
+func (o *Object) getField(name string) (Value, bool) {
+	if o.Fast {
+		if i, ok := o.Class.FieldIdx[name]; ok && i < nFastMaxFields {
+			return o.Nums[i], true
+		}
+		return nil, false
+	}
+	if o.Fields == nil {
+		return nil, false
+	}
+	v, ok := o.Fields[name]
+	return v, ok
+}
+
+func (o *Object) hasField(name string) bool {
+	if o.Fast {
+		_, ok := o.Class.FieldIdx[name]
+		return ok
+	}
+	if o.Fields == nil {
+		return false
+	}
+	_, ok := o.Fields[name]
+	return ok
+}
+
+// hasDeclaredField 判断类是否声明过这个属性（赋值校验用；解释器加载的模块类可能只填了 Defaults）。
+func (o *Object) hasDeclaredField(name string) bool {
+	if o.Class.FieldIdx != nil {
+		if _, ok := o.Class.FieldIdx[name]; ok {
+			return true
+		}
+	}
+	if o.Class.Defaults != nil {
+		if _, ok := o.Class.Defaults[name]; ok {
+			return true
+		}
+	}
+	if o.Fields != nil {
+		_, ok := o.Fields[name]
+		return ok
+	}
+	return false
+}
+
+func (o *Object) demoteFields() {
+	if !o.Fast {
+		return
+	}
+	m := make(map[string]Value, len(o.Class.FieldOrder))
+	for _, fn := range o.Class.FieldOrder {
+		if i, ok := o.Class.FieldIdx[fn]; ok && i < nFastMaxFields {
+			m[fn] = o.Nums[i]
+		}
+	}
+	o.Fields = m
+	o.Fast = false
+}
+
+func (o *Object) setFieldValue(name string, v Value) {
+	if o.Fast {
+		if f, ok := v.(float64); ok {
+			if i, ok := o.Class.FieldIdx[name]; ok && i < nFastMaxFields {
+				o.Nums[i] = f
+				return
+			}
+		}
+		o.demoteFields()
+	}
+	if o.Fields == nil {
+		o.Fields = map[string]Value{}
+	}
+	o.Fields[name] = v
 }
 
 // BoundMethod 是绑定到某个对象的成员函数（调用时自动带上「自我」）。
@@ -329,10 +552,11 @@ func destructure(v Value, n int, line int) []Value {
 	if !ok {
 		errf(line, "解构声明右边需要列表，得到的是 %s", valueTypeName(v))
 	}
-	if len(lst.Items) != n {
-		errf(line, "解构声明左边有 %d 个变量，但右边列表有 %d 项", n, len(lst.Items))
+	vals := lst.Values()
+	if len(vals) != n {
+		errf(line, "解构声明左边有 %d 个变量，但右边列表有 %d 项", n, len(vals))
 	}
-	return lst.Items
+	return vals
 }
 
 // ---------- 控制流信号 ----------
@@ -420,8 +644,8 @@ func (ev *Evaluator) execStmt(s Stmt, env *Env) *signal {
 		val := ev.eval(st.Val, env)
 		switch o := obj.(type) {
 		case *List:
-			i := checkIndex(idx, len(o.Items), st.Line)
-			o.Items[i] = val
+			i := checkIndex(idx, o.Len(), st.Line)
+			o.SetAt(i, val)
 		case *Dict:
 			if !isHashable(idx) {
 				errf(st.Line, "列表和字典不能当字典的键")
@@ -442,10 +666,10 @@ func (ev *Evaluator) execStmt(s Stmt, env *Env) *signal {
 		if !ok {
 			errf(st.Line, "只有对象才能给属性「%s」赋值，得到的是 %s", st.Field, toText(obj, true))
 		}
-		if _, declared := o.Class.Defaults[st.Field]; !declared {
+		if !o.hasDeclaredField(st.Field) {
 			errf(st.Line, "类「%s」没有声明过属性「%s」", o.Class.Name, st.Field)
 		}
-		o.Fields[st.Field] = val
+		o.setFieldValue(st.Field, val)
 		return nil
 
 	case *SayStmt:
@@ -491,13 +715,13 @@ func (ev *Evaluator) execStmt(s Stmt, env *Env) *signal {
 		var items []Value
 		switch x := seq.(type) {
 		case *List:
-			items = x.Items
+			items = x.Values()
 		case string:
 			for _, r := range x {
 				items = append(items, string(r))
 			}
 		case *Dict:
-			items = x.keys
+			items, _ = x.pairs()
 		default:
 			errf(st.Line, "「遍历 ... 在 ...」后面要跟列表、文字或字典，得到的是 %s", toText(seq, true))
 		}
@@ -660,8 +884,12 @@ func (ev *Evaluator) execStmt(s Stmt, env *Env) *signal {
 						errf(st.Line, "类「%s」的方法「%s」返回类型「%s」与接口「%s」要求的「%s」不一致", st.Name, sig.Name, m.ReturnType, iface.Name, sig.ReturnType)
 					}
 				}
-			}
-			cls.Interfaces = eff
+				}
+				cls.Interfaces = eff
+		}
+		cls.FieldIdx = make(map[string]int, len(cls.FieldOrder))
+		for i, fn := range cls.FieldOrder {
+			cls.FieldIdx[fn] = i
 		}
 		env.define(st.Name, cls)
 		return nil
@@ -889,7 +1117,7 @@ func (ev *Evaluator) eval(e Expr, env *Env) Value {
 func (ev *Evaluator) compItems(seq Value, line int) []Value {
 	switch s := seq.(type) {
 	case *List:
-		return s.Items
+		return s.Values()
 	case string:
 		items := make([]Value, 0, len(s))
 		for _, r := range s {
@@ -897,7 +1125,8 @@ func (ev *Evaluator) compItems(seq Value, line int) []Value {
 		}
 		return items
 	case *Dict:
-		return s.keys
+		ks, _ := s.pairs()
+		return ks
 	default:
 		errf(line, "推导式后面要跟列表、文字或字典，得到的是 %s", toText(seq, true))
 		return nil
@@ -1053,9 +1282,10 @@ func (ev *Evaluator) binop(e *BinOp, env *Env) Value {
 			}
 		case *List:
 			if y, ok := b.(*List); ok {
-				items := make([]Value, 0, len(x.Items)+len(y.Items))
-				items = append(items, x.Items...)
-				items = append(items, y.Items...)
+				xs, ys := x.Values(), y.Values()
+				items := make([]Value, 0, len(xs)+len(ys))
+				items = append(items, xs...)
+				items = append(items, ys...)
 				return &List{Items: items}
 			}
 		}
@@ -1197,9 +1427,10 @@ func repeatList(l *List, n float64, line int) Value {
 		errf(line, "重复次数太大了（%s）", fmtNum(n))
 	}
 	cnt := int(n)
-	items := make([]Value, 0, len(l.Items)*cnt)
+	vals := l.Values()
+	items := make([]Value, 0, len(vals)*cnt)
 	for i := 0; i < cnt; i++ {
-		items = append(items, l.Items...)
+		items = append(items, vals...)
 	}
 	return &List{Items: items}
 }
@@ -1209,8 +1440,8 @@ func repeatList(l *List, n float64, line int) Value {
 func (ev *Evaluator) indexValue(obj, idx Value, line int) Value {
 	switch x := obj.(type) {
 	case *List:
-		i := checkIndex(idx, len(x.Items), line)
-		return x.Items[i]
+		i := checkIndex(idx, x.Len(), line)
+		return x.Pick(i)
 	case string:
 		rs := []rune(x)
 		i := checkIndex(idx, len(rs), line)
@@ -1270,14 +1501,16 @@ func (ev *Evaluator) sliceValue(e *SliceExpr, env *Env) Value {
 
 	switch x := obj.(type) {
 	case *List:
-		n := len(x.Items)
+		n := x.Len()
 		a := bound(e.Start, 0, n, "切片起点")
 		b := bound(e.Stop, n, n, "切片终点")
 		if b < a {
 			b = a
 		}
 		items := make([]Value, b-a)
-		copy(items, x.Items[a:b])
+		for i := 0; i < b-a; i++ {
+			items[i] = x.Pick(a + i)
+		}
 		return &List{Items: items}
 	case string:
 		rs := []rune(x)
@@ -1501,7 +1734,7 @@ func (ev *Evaluator) getMember(obj Value, name string, line int) Value {
 		}
 		errf(line, "模块「%s」没有公开「%s」", o.Name, name)
 	case *Object:
-		if v, ok := o.Fields[name]; ok {
+		if v, ok := o.getField(name); ok {
 			return v
 		}
 		if fn, ok := o.Class.Methods[name]; ok {
