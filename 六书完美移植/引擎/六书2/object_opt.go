@@ -590,7 +590,7 @@ func (fg *nFastGen) stmts(stmts []Stmt, assigned map[string]bool, ind string) (m
 				return cur, true, true
 			}
 		default:
-				return nil, false, false
+			return nil, false, false
 		}
 	}
 	return cur, false, true
