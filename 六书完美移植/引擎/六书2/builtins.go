@@ -37,11 +37,11 @@ func bLen(ev *Evaluator, args []Value) Value {
 	argc("长度", args, 1, 1)
 	switch x := args[0].(type) {
 	case *List:
-		return float64(len(x.Items))
+		return float64(x.Len())
 	case string:
 		return float64(len([]rune(x)))
 	case *Dict:
-		return float64(len(x.keys))
+		return float64(x.Len())
 	}
 	errf(0, "长度() 只能量列表、文字或字典")
 	return nil
@@ -127,13 +127,14 @@ func needList(v Value, name string) *List {
 func bAppend(ev *Evaluator, args []Value) Value {
 	argc("附加", args, 2, 2)
 	l := needList(args[0], "附加()")
-	l.Items = append(l.Items, args[1])
+	l.AppendVal(args[1])
 	return l
 }
 
 func bInsert(ev *Evaluator, args []Value) Value {
 	argc("插入", args, 3, 3)
 	l := needList(args[0], "插入()")
+	l.Values()
 	i := asInt(args[1], 0, "插入() 的位置")
 	n := len(l.Items)
 	if i < 0 {
@@ -156,6 +157,7 @@ func bInsert(ev *Evaluator, args []Value) Value {
 func bDelete(ev *Evaluator, args []Value) Value {
 	argc("删除", args, 1, 2)
 	l := needList(args[0], "删除()")
+	l.Values()
 	n := len(l.Items)
 	if n == 0 {
 		errf(0, "列表是空的，没东西可删")
@@ -177,6 +179,7 @@ func bDelete(ev *Evaluator, args []Value) Value {
 func bPop(ev *Evaluator, args []Value) Value {
 	argc("移出", args, 1, 1)
 	l := needList(args[0], "移出()")
+	l.Values()
 	n := len(l.Items)
 	if n == 0 {
 		errf(0, "列表是空的，没东西可移出")
@@ -189,7 +192,7 @@ func bPop(ev *Evaluator, args []Value) Value {
 func bSort(ev *Evaluator, args []Value) Value {
 	argc("排序", args, 1, 1)
 	l := needList(args[0], "排序()")
-	items := append([]Value{}, l.Items...)
+	items := append([]Value{}, l.Values()...)
 	if len(items) == 0 {
 		return &List{Items: items}
 	}
@@ -218,9 +221,10 @@ func bReverse(ev *Evaluator, args []Value) Value {
 	argc("反转", args, 1, 1)
 	switch x := args[0].(type) {
 	case *List:
-		items := make([]Value, len(x.Items))
-		for i, it := range x.Items {
-			items[len(x.Items)-1-i] = it
+		vals := x.Values()
+		items := make([]Value, len(vals))
+		for i, it := range vals {
+			items[len(vals)-1-i] = it
 		}
 		return &List{Items: items}
 	case string:
@@ -244,10 +248,11 @@ func bSlice(ev *Evaluator, args []Value) Value {
 	}
 	switch x := args[0].(type) {
 	case *List:
-		n := len(x.Items)
+		vals := x.Values()
+		n := len(vals)
 		a, b := normSlice(start, stop, hasStop, n, 0)
 		items := make([]Value, b-a)
-		copy(items, x.Items[a:b])
+		copy(items, vals[a:b])
 		return &List{Items: items}
 	case string:
 		rs := []rune(x)
@@ -293,7 +298,7 @@ func bFind(ev *Evaluator, args []Value) Value {
 	argc("查找", args, 2, 2)
 	switch x := args[0].(type) {
 	case *List:
-		for i, it := range x.Items {
+		for i, it := range x.Values() {
 			if equal(it, args[1]) {
 				return float64(i)
 			}
@@ -318,7 +323,7 @@ func bContains(ev *Evaluator, args []Value) Value {
 	argc("包含", args, 2, 2)
 	switch x := args[0].(type) {
 	case *List:
-		for _, it := range x.Items {
+		for _, it := range x.Values() {
 			if equal(it, args[1]) {
 				return true
 			}
@@ -345,7 +350,7 @@ func bSum(ev *Evaluator, args []Value) Value {
 	argc("求和", args, 1, 1)
 	l := needList(args[0], "求和()")
 	total := 0.0
-	for _, it := range l.Items {
+	for _, it := range l.Values() {
 		f, ok := asNum(it)
 		if !ok {
 			errf(0, "求和() 的列表里只能有数字")
@@ -366,14 +371,15 @@ func bMin(ev *Evaluator, args []Value) Value {
 }
 
 func minMax(l *List, wantMax bool) Value {
-	if len(l.Items) == 0 {
+	vals := l.Values()
+	if len(vals) == 0 {
 		if wantMax {
 			errf(0, "空列表没有最大值")
 		}
 		errf(0, "空列表没有最小值")
 	}
 	allNum, allStr := true, true
-	for _, it := range l.Items {
+	for _, it := range vals {
 		if _, ok := it.(float64); !ok {
 			allNum = false
 		}
@@ -384,8 +390,8 @@ func minMax(l *List, wantMax bool) Value {
 	if !allNum && !allStr {
 		errf(0, "列表里的元素没法互相比较大小")
 	}
-	best := l.Items[0]
-	for _, it := range l.Items[1:] {
+	best := vals[0]
+	for _, it := range vals[1:] {
 		var better bool
 		if allNum {
 			if wantMax {
