@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -20,6 +21,22 @@ type nativeGen struct {
 	typedVisible map[string]*nTypedSig
 	typedTopDef  map[*FuncDefStmt]*nTypedSig
 	typedDefs    string
+	topAssigned  map[string]bool
+
+	// 2.8 对象/方法数值特化状态（见 object_opt.go）
+	fastClasses     map[string]*nFastClass
+	fastClassByStmt map[*ClassDefStmt]*nFastClass
+	fastDispatch    map[string]string
+	fastByKey       map[string][]nFastClassRef
+
+	// 2.8 模块 AOT 状态（见 module_opt.go）
+	aotPending     map[string]*nAotModule
+	aotModules     map[string]*nAotModule
+	aotAlias       map[string]*nAotModule
+	aotAliasGlobal map[string]string
+
+	// 2.8 顶层「始终指向某个数值类 Fast 对象」的纯变量（可直接 *Object 直调）
+	fastObjVars map[string]*nFastClass
 }
 
 type nScope struct {
@@ -610,7 +627,117 @@ func exprIsNumeric(e Expr, num map[string]bool) bool {
 }
 
 // computeNumeric 在纯局部变量里挑出“所有赋值都一定是数字”的变量，编译为 Go float64。
-func computeNumeric(pure map[string]string, params []Param, body *Block, extras []string, bodyExpr Expr) map[string]bool {
+// collectForInVarsBlock 收集当前作用域里的「遍历 变量 在 ...」循环变量（不进入嵌套函数/类）。
+func collectForInVarsBlock(b *Block, out map[string]bool) {
+	if b == nil {
+		return
+	}
+	for _, st := range b.Stmts {
+		switch x := st.(type) {
+		case *ForInStmt:
+			out[x.Name] = true
+			collectForInVarsBlock(x.Body, out)
+		case *IfStmt:
+			for _, arm := range x.Arms {
+				collectForInVarsBlock(arm.Body, out)
+			}
+			collectForInVarsBlock(x.Else, out)
+		case *WhileStmt:
+			collectForInVarsBlock(x.Body, out)
+		case *ForRangeStmt:
+			collectForInVarsBlock(x.Body, out)
+		case *TryStmt:
+			collectForInVarsBlock(x.Try, out)
+			collectForInVarsBlock(x.Catch, out)
+			collectForInVarsBlock(x.Finally, out)
+		case *MatchStmt:
+			for _, mc := range x.Cases {
+				collectForInVarsBlock(mc.Body, out)
+			}
+			collectForInVarsBlock(x.Default, out)
+		case *Block:
+			collectForInVarsBlock(x, out)
+		}
+	}
+}
+
+func isLoopVarExpr(e Expr, loopVars map[string]bool) bool {
+	switch x := e.(type) {
+	case *Var:
+		return loopVars[x.Name]
+	case *UnaryOp:
+		return (x.Op == "-" || x.Op == "+") && isLoopVarExpr(x.X, loopVars)
+	}
+	return false
+}
+
+func exprPotentialNumAdd(e Expr, loopVars map[string]bool) bool {
+	switch x := e.(type) {
+	case *Var:
+		return loopVars[x.Name]
+	case *IndexExpr:
+		return true
+	case *UnaryOp:
+		return (x.Op == "-" || x.Op == "+") && exprPotentialNumAdd(x.X, loopVars)
+	}
+	return false
+}
+
+// exprIsNumericAcc 与 exprIsNumeric 相同，但对「数累加器 + 遍历变量/下标取值」这类
+// 在 + / - 中必然产生数字或报类型错的写法放宽：允许把累加器判定为数字。
+// 这样快速遍历数值列表/字典时，累加器是原生 float64；通用回退路径用 nMustNum 保持语义。
+func (g *nativeGen) exprIsNumericAcc(e Expr, num map[string]bool, loopVars map[string]bool) bool {
+	switch x := e.(type) {
+	case *Literal:
+		_, ok := x.Val.(float64)
+		return ok
+	case *Var:
+		return num[x.Name]
+	case *UnaryOp:
+		return (x.Op == "-" || x.Op == "+") && g.exprIsNumericAcc(x.X, num, loopVars)
+	case *BinOp:
+		switch x.Op {
+		case "+", "-":
+			ln := g.exprIsNumericAcc(x.L, num, loopVars)
+			rn := g.exprIsNumericAcc(x.R, num, loopVars)
+			if ln && rn {
+				return true
+			}
+			return (ln && exprPotentialNumAdd(x.R, loopVars)) || (rn && exprPotentialNumAdd(x.L, loopVars))
+		case "*", "/", "//", "%", "**":
+			return g.exprIsNumericAcc(x.L, num, loopVars) && g.exprIsNumericAcc(x.R, num, loopVars)
+		}
+	case *CallExpr:
+		if v, ok := x.Fn.(*Var); ok && nativeNumBuiltins[v.Name] {
+			return true
+		}
+		if me, ok := x.Fn.(*MemberExpr); ok {
+			allNum := true
+			for _, a := range x.Args {
+				if !g.exprIsNumericAcc(a, num, loopVars) {
+					allNum = false
+					break
+				}
+			}
+			if allNum {
+				key := me.Name + "\x00" + strconv.Itoa(len(x.Args))
+				if g.fastDispatch != nil && g.fastDispatch[key] != "" {
+					return true
+				}
+				if av, ok := me.Obj.(*Var); ok && g.aotAlias != nil {
+					if mod := g.aotAlias[av.Name]; mod != nil {
+						if fn := mod.ExportFn[me.Name]; fn != nil && fn.Arity == len(x.Args) {
+							return true
+						}
+					}
+				}
+			}
+		}
+	}
+	return false
+}
+
+func (g *nativeGen) computeNumeric(pure map[string]string, params []Param, body *Block, extras []string, bodyExpr Expr) map[string]bool {
 	info := map[string]*nVarNumInfo{}
 	for _, p := range params {
 		if _, ok := pure[p.Name]; !ok {
@@ -645,13 +772,17 @@ func computeNumeric(pure map[string]string, params []Param, body *Block, extras 
 			cand[n] = true
 		}
 	}
+	loopVars := map[string]bool{}
+	if body != nil {
+		collectForInVarsBlock(body, loopVars)
+	}
 	for {
 		changed := false
 		for n := range cand {
 			vi := info[n]
 			ok := true
 			for _, e := range vi.exprs {
-				if !exprIsNumeric(e, cand) {
+				if !g.exprIsNumericAcc(e, cand, loopVars) {
 					ok = false
 					break
 				}
@@ -673,6 +804,8 @@ func computeNumeric(pure map[string]string, params []Param, body *Block, extras 
 func (g *nativeGen) genTop(b *Block) string {
 	assigned := map[string]bool{}
 	collectAssignedBlock(b, assigned)
+	g.topAssigned = collectTopBindings(b)
+	_ = assigned
 	nested := map[string]bool{}
 	collectNestedRefsBlock(b, nested)
 	constNames := map[string]bool{}
@@ -684,7 +817,8 @@ func (g *nativeGen) genTop(b *Block) string {
 		}
 	}
 	topNames := collectTopBindings(b)
-	num := computeNumeric(pure, nil, b, nil, nil)
+	num := g.computeNumeric(pure, nil, b, nil, nil)
+	g.fastObjVars = g.analyzeFastObjVars(b, pure)
 	sc := &nScope{pure: pure, envVar: "env", isTop: true, localNames: topNames, outer: topNames, num: num}
 	var sb strings.Builder
 	names := make([]string, 0, len(pure))
@@ -694,7 +828,9 @@ func (g *nativeGen) genTop(b *Block) string {
 	sort.Strings(names)
 	for _, n := range names {
 		v := pure[n]
-		if num[n] {
+		if fc := g.fastObjVars[n]; fc != nil {
+			fmt.Fprintf(&sb, "\tvar %s *Object\n\t_ = %s\n", v, v)
+		} else if num[n] {
 			fmt.Fprintf(&sb, "\tvar %s float64\n\t_ = %s\n", v, v)
 		} else {
 			fmt.Fprintf(&sb, "\tvar %s Value\n\t_ = %s\n", v, v)
@@ -753,4 +889,3 @@ func (g *nativeGen) genWhilePlain(x *WhileStmt, sc *nScope, ind string) string {
 	fmt.Fprintf(&sb, "%s\tif false { break %s }\n%s}\n", ind, label, ind)
 	return sb.String()
 }
-
