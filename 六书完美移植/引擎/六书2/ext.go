@@ -80,7 +80,7 @@ func bLoadExt(ev *Evaluator, args []Value) Value {
 		if !ok {
 			errf(0, "加载扩展() 的第二个参数必须是文字列表（传给命令的参数）")
 		}
-		for i, it := range l.Items {
+		for i, it := range l.Values() {
 			s, ok := it.(string)
 			if !ok {
 				errf(0, "加载扩展() 的第 %d 个参数必须是文字", i+1)
@@ -464,7 +464,7 @@ func writeValueJSON(buf *bytes.Buffer, v Value) error {
 		buf.Write(b)
 	case *List:
 		buf.WriteByte('[')
-		for i, it := range x.Items {
+		for i, it := range x.Values() {
 			if i > 0 {
 				buf.WriteByte(',')
 			}
@@ -475,7 +475,8 @@ func writeValueJSON(buf *bytes.Buffer, v Value) error {
 		buf.WriteByte(']')
 	case *Dict:
 		buf.WriteByte('{')
-		for i, k := range x.keys {
+		dks, dvs := x.pairs()
+		for i, k := range dks {
 			if i > 0 {
 				buf.WriteByte(',')
 			}
@@ -486,7 +487,7 @@ func writeValueJSON(buf *bytes.Buffer, v Value) error {
 			kb, _ := json.Marshal(ks)
 			buf.Write(kb)
 			buf.WriteByte(':')
-			if err := writeValueJSON(buf, x.vals[i]); err != nil {
+			if err := writeValueJSON(buf, dvs[i]); err != nil {
 				return err
 			}
 		}
