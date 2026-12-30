@@ -889,3 +889,4 @@ func (g *nativeGen) genWhilePlain(x *WhileStmt, sc *nScope, ind string) string {
 	fmt.Fprintf(&sb, "%s\tif false { break %s }\n%s}\n", ind, label, ind)
 	return sb.String()
 }
+
