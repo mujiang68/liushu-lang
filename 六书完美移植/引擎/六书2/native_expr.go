@@ -16,7 +16,7 @@ func (g *nativeGen) funcLiteral(name string, params []Param, retType string, bod
 	}
 	localNames := map[string]bool{}
 	pure := computePure(params, body, bodyExpr, extras, outerNames, localNames)
-	num := computeNumeric(pure, params, body, extras, bodyExpr)
+	num := g.computeNumeric(pure, params, body, extras, bodyExpr)
 	// 嵌套函数/匿名函数能看到：外层名字 + 本层自己绑定的名字
 	childOuter := unionNames(outerNames, localNames)
 	sc := &nScope{pure: pure, envVar: "local", fnName: name, retType: retType, isMethod: isMethod, hasSuper: hasSuper, localNames: localNames, outer: childOuter, num: num}
@@ -209,8 +209,18 @@ func (g *nativeGen) numExpr(e Expr, sc *nScope) (string, bool) {
 				return "math.Pow(" + a + ", " + b + ")", true
 			}
 		}
+	case *IndexExpr:
+		if idx, ok := g.numExpr(x.Idx, sc); ok {
+			return fmt.Sprintf("nNumIndex(ev, %s, %s, %d)", g.expr(x.Obj, sc), idx, x.Line), true
+		}
 	case *CallExpr:
 		if s, ok := g.tryTypedCall(x, sc); ok {
+			return s, true
+		}
+		if s, ok := g.tryFastModuleCall(x, sc); ok {
+			return s, true
+		}
+		if s, ok := g.tryFastMethodCall(x, sc); ok {
 			return s, true
 		}
 		if v, ok := x.Fn.(*Var); ok && nativeNumBuiltins[v.Name] {
