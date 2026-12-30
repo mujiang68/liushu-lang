@@ -702,7 +702,7 @@ func (ev *Evaluator) execTry(st *TryStmt, env *Env) (result *signal) {
 			val = e.Val
 		}
 		env.assign(st.CatchName, val)
-		 func() {
+		func() {
 			defer func() {
 				if r := recover(); r != nil {
 					if st.Finally != nil {
