@@ -38,7 +38,7 @@
 ## 目录
 
 ```
-G:\源码\六书语言\
+六书语言\
 ├─ bin\六书.exe            引擎（独立可执行文件，1.5.0）
 ├─ engine\                 引擎源码（Go 1.21+，无第三方依赖，20 个 .go）
 │    lexer.go parser.go ast.go eval.go value.go builtins.go   .ls 中文求值器
@@ -71,7 +71,7 @@ G:\源码\六书语言\
 **玩三维体素沙盒《方块世界》（1.5 新增）**
 
 ```
-cd G:\源码\六书语言
+cd 六书语言
 .\bin\六书.exe 示例\方块世界.ls
 ```
 
@@ -279,10 +279,10 @@ cd G:\源码\六书语言
 
 ## 改引擎 / 重新编译
 
-需要 Go 1.21 以上（本机在 `G:\Tools\goroot\go\bin\go.exe`）：
+需要 Go 1.21 以上（系统已安装 `go` 即可）：
 
 ```
-cd G:\源码\六书语言\engine
+cd 六书语言\engine
 go build -o ..\bin\六书.exe .
 ```
 
