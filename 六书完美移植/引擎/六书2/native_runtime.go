@@ -152,6 +152,10 @@ func nDefineClass(env *Env, name, parentName string, implements []string, fields
 		}
 	}
 	cls.Interfaces = eff
+	cls.FieldIdx = make(map[string]int, len(defs))
+	for i, f := range defs {
+		cls.FieldIdx[f.Name] = i
+	}
 	nClassFields[cls] = defs
 	env.define(name, cls)
 	return cls
@@ -189,6 +193,19 @@ func nNew(ev *Evaluator, env *Env, className string, args []Value, line int) Val
 	return obj
 }
 
+func nObjValue(o *Object) Value {
+	if o == nil {
+		return nil
+	}
+	return o
+}
+
+func nNewObj(ev *Evaluator, env *Env, className string, args []Value, line int) *Object {
+	v := nNew(ev, env, className, args, line)
+	o, _ := v.(*Object)
+	return o
+}
+
 func nSetField(obj Value, field string, val Value, line int) {
 	if mod, ok := obj.(*Module); ok {
 		errf(line, "不能给模块「%s」的成员赋值", mod.Name)
@@ -197,17 +214,17 @@ func nSetField(obj Value, field string, val Value, line int) {
 	if !ok {
 		errf(line, "只有对象才能给属性「%s」赋值，得到的是 %s", field, toText(obj, true))
 	}
-	if _, declared := o.Fields[field]; !declared {
+	if !o.hasDeclaredField(field) {
 		errf(line, "类「%s」没有声明过属性「%s」", o.Class.Name, field)
 	}
-	o.Fields[field] = val
+	o.setFieldValue(field, val)
 }
 
 func nIndexSet(obj, idx, val Value, line int) {
 	switch o := obj.(type) {
 	case *List:
-		i := checkIndex(idx, len(o.Items), line)
-		o.Items[i] = val
+		i := checkIndex(idx, o.Len(), line)
+		o.SetAt(i, val)
 	case *Dict:
 		if !isHashable(idx) {
 			errf(line, "列表和字典不能当字典的键")
@@ -218,10 +235,71 @@ func nIndexSet(obj, idx, val Value, line int) {
 	}
 }
 
+func checkIndexNum(f float64, n, line int) int {
+	if f != math.Trunc(f) {
+		errf(line, "下标必须是整数，得到的是 %s", fmtNum(f))
+	}
+	i := int(f)
+	if i < 0 {
+		i += n
+	}
+	if i < 0 || i >= n {
+		errf(line, "下标越界：一共 %d 项，写的是 %s（下标从 0 开始）", n, fmtNum(f))
+	}
+	return i
+}
+
+func nIndexSetNum(obj Value, idx, val float64, line int) {
+	switch o := obj.(type) {
+	case *Dict:
+		if o.NumOnly {
+			o.nset(idx, val)
+			return
+		}
+	case *List:
+		if o.NumOnly {
+			i := checkIndexNum(idx, len(o.Nums), line)
+			o.Nums[i] = val
+			return
+		}
+	}
+	nIndexSet(obj, idx, val, line)
+}
+
+func nNumIndex(ev *Evaluator, obj Value, idx float64, line int) float64 {
+	switch x := obj.(type) {
+	case *Dict:
+		if x.NumOnly {
+			if v, ok := x.nget(idx); ok {
+				return v
+			}
+			errf(line, "字典里没有 %s 这个键", toText(idx, true))
+		}
+	case *List:
+		if x.NumOnly {
+			i := checkIndexNum(idx, len(x.Nums), line)
+			return x.Nums[i]
+		}
+	}
+	return nMustNum(ev.indexValue(obj, idx, line), line)
+}
+
+func nAppendFast(ev *Evaluator, obj Value, v float64, line int) Value {
+	if l, ok := obj.(*List); ok && l.NumOnly {
+		l.Nums = append(l.Nums, v)
+		return l
+	}
+	fn := builtins["附加"]
+	if fn == nil {
+		errf(line, "没有定义过「附加」这个变量")
+	}
+	return ev.callBuiltin(&Builtin{Name: "附加", Fn: fn}, []Value{obj, v}, line)
+}
+
 func nIter(seq Value, line int) []Value {
 	switch x := seq.(type) {
 	case *List:
-		return x.Items
+		return x.Values()
 	case string:
 		items := make([]Value, 0, len(x))
 		for _, r := range x {
@@ -229,7 +307,8 @@ func nIter(seq Value, line int) []Value {
 		}
 		return items
 	case *Dict:
-		return x.keys
+		ks, _ := x.pairs()
+		return ks
 	}
 	errf(line, "「遍历 ... 在 ...」后面要跟列表、文字或字典，得到的是 %s", toText(seq, true))
 	return nil
@@ -258,14 +337,16 @@ func nSlice(obj, start, stop Value, hasStart, hasStop bool, line int) Value {
 	}
 	switch x := obj.(type) {
 	case *List:
-		n := len(x.Items)
+		n := x.Len()
 		a := bound(start, hasStart, 0, n, "切片起点")
 		b := bound(stop, hasStop, n, n, "切片终点")
 		if b < a {
 			b = a
 		}
 		items := make([]Value, b-a)
-		copy(items, x.Items[a:b])
+		for i := 0; i < b-a; i++ {
+			items[i] = x.Pick(a + i)
+		}
 		return &List{Items: items}
 	case string:
 		rs := []rune(x)
@@ -300,9 +381,10 @@ func nAdd(a, b Value, line int) Value {
 		}
 	case *List:
 		if y, ok := b.(*List); ok {
-			items := make([]Value, 0, len(x.Items)+len(y.Items))
-			items = append(items, x.Items...)
-			items = append(items, y.Items...)
+			xs, ys := x.Values(), y.Values()
+			items := make([]Value, 0, len(xs)+len(ys))
+			items = append(items, xs...)
+			items = append(items, ys...)
 			return &List{Items: items}
 		}
 	}
