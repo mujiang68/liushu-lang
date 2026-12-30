@@ -62,6 +62,9 @@ func (g *nativeGen) expr(e Expr, sc *nScope) string {
 	case *Var:
 		nativeCheckUnsupported(x.Name, x.Line)
 		if v, ok := sc.pure[x.Name]; ok {
+			if sc.isTop && g.fastObjVars != nil && g.fastObjVars[x.Name] != nil {
+				return "nObjValue(" + v + ")"
+			}
 			return v
 		}
 		return fmt.Sprintf("%s.get(%q, %d)", sc.envVar, x.Name, x.Line)
@@ -115,15 +118,18 @@ func (g *nativeGen) expr(e Expr, sc *nScope) string {
 			return fmt.Sprintf("nCmp(%q, %s, %s, %d)", x.Op, l, r, x.Line)
 		}
 	case *ListLit:
+		if len(x.Items) == 0 {
+			return "&List{NumOnly: true}"
+		}
 		items := make([]string, len(x.Items))
 		for i, it := range x.Items {
 			items[i] = g.expr(it, sc)
 		}
-		if len(items) == 0 {
-			return "&List{}"
-		}
 		return "&List{Items: []Value{" + strings.Join(items, ", ") + "}}"
 	case *DictLit:
+		if len(x.Keys) == 0 {
+			return "NewNumDict()"
+		}
 		args := make([]string, 0, len(x.Keys)*2+1)
 		args = append(args, strconv.Itoa(x.Line))
 		for i := range x.Keys {
@@ -154,6 +160,12 @@ func (g *nativeGen) expr(e Expr, sc *nScope) string {
 		if s, ok := g.tryTypedCall(x, sc); ok {
 			return s
 		}
+		if s, ok := g.tryFastModuleCall(x, sc); ok {
+			return s
+		}
+		if s, ok := g.tryFastMethodCall(x, sc); ok {
+			return s
+		}
 		var args []string
 		for _, a := range x.Args {
 			args = append(args, g.expr(a, sc))
@@ -171,6 +183,9 @@ func (g *nativeGen) expr(e Expr, sc *nScope) string {
 	case *MemberExpr:
 		return fmt.Sprintf("ev.getMember(%s, %q, %d)", g.expr(x.Obj, sc), x.Name, x.Line)
 	case *NewExpr:
+		if s, ok := g.tryFastNew(x, sc); ok {
+			return s
+		}
 		var args []string
 		for _, a := range x.Args {
 			args = append(args, g.expr(a, sc))
