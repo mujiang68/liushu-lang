@@ -163,7 +163,7 @@ func nativeCompileFile(input, output string) error {
 	// 原生编译只带“核心运行时 + 纯计算标准库”源码，不带解释器 CLI、OpenGL/三维、我的世界联机模块，
 	// 这样产出的是干净的原生核心程序，也不会把 MC/图形代码和资源打进二进制。
 	nativeKeep := map[string]bool{
-		"ast.go": true, "lexer.go": true, "parser.go": true, "eval.go": true,
+		"ast.go": true, "lexer.go": true, "parser.go": true, "eval.go": true, "eval_data.go": true,
 		"value.go": true, "builtins.go": true, "stdlib.go": true, "errors.go": true, "version.go": true,
 		"module.go": true, "ext.go": true,
 		"console_other.go": true,
@@ -560,4 +560,3 @@ func nativeCheckNestedImport(s Stmt) *LSErr {
 // ============================================================
 // 原生运行时模板（和引擎同一包，直接复用引擎的值、标准库与报错系统）
 // ============================================================
-
