@@ -30,6 +30,9 @@ func (g *nativeGen) genStmt(st Stmt, sc *nScope, ind string) string {
 		b.WriteString(ind + "}\n")
 		return b.String()
 	case *IndexAssignStmt:
+		if code, ok := g.tryFastIndexAssign(x, sc, ind); ok {
+			return code
+		}
 		return fmt.Sprintf("%snIndexSet(%s, %s, %s, %d)\n", ind, g.expr(x.Obj, sc), g.expr(x.Idx, sc), g.expr(x.Val, sc), x.Line)
 	case *SetFieldStmt:
 		return fmt.Sprintf("%snSetField(%s, %q, %s, %d)\n", ind, g.expr(x.Obj, sc), x.Field, g.expr(x.Val, sc), x.Line)
@@ -43,6 +46,9 @@ func (g *nativeGen) genStmt(st Stmt, sc *nScope, ind string) string {
 		}
 		return fmt.Sprintf("%sfmt.Println(%s)\n", ind, strings.Join(parts, ", "))
 	case *ExprStmt:
+		if code, ok := g.tryFastExprStmt(x, sc, ind); ok {
+			return code
+		}
 		return fmt.Sprintf("%s_ = %s\n", ind, g.expr(x.X, sc))
 	case *IfStmt:
 		var sb strings.Builder
@@ -68,6 +74,9 @@ func (g *nativeGen) genStmt(st Stmt, sc *nScope, ind string) string {
 		}
 		return g.genWhilePlain(x, sc, ind)
 	case *ForInStmt:
+		if code, ok := g.tryFastForIn(x, sc, ind); ok {
+			return code
+		}
 		label := g.nextTemp("L")
 		itName := g.nextTemp("it")
 		valName := g.nextTemp("iv")
@@ -169,6 +178,13 @@ func (g *nativeGen) genStmt(st Stmt, sc *nScope, ind string) string {
 		var sb strings.Builder
 		fmt.Fprintf(&sb, "%s%s := ev.loadModule(%q, %d)\n", ind, v, x.Resolved, x.Line)
 		if x.Alias != "" {
+			if g.aotAliasGlobal != nil {
+				if gv := g.aotAliasGlobal[x.Alias]; gv != "" && x.Resolved != "" {
+					if mod := g.aotPending[x.Resolved]; mod != nil {
+						fmt.Fprintf(&sb, "%s%s = %s\n", ind, gv, v)
+					}
+				}
+			}
 			fmt.Fprintf(&sb, "%senv.define(%q, %s)\n", ind, x.Alias, v)
 		}
 		for _, n := range x.Names {
@@ -337,8 +353,14 @@ func (g *nativeGen) genClassDef(x *ClassDefStmt, sc *nScope, ind string) string 
 	for _, in := range x.Implements {
 		impls = append(impls, strconv.Quote(in))
 	}
-	return fmt.Sprintf("%snDefineClass(env, %q, %q, []string{%s}, []nFieldDef{\n%s%s}, []nMethodDef{\n%s%s}, %d)\n",
-		ind, x.Name, x.Parent, strings.Join(impls, ", "), fields.String(), ind, methods.String(), ind, x.Line)
+	call := fmt.Sprintf("nDefineClass(env, %q, %q, []string{%s}, []nFieldDef{\n%s%s}, []nMethodDef{\n%s%s}, %d)",
+		x.Name, x.Parent, strings.Join(impls, ", "), fields.String(), ind, methods.String(), ind, x.Line)
+	if g.fastClassByStmt != nil {
+		if fc := g.fastClassByStmt[x]; fc != nil {
+			return fmt.Sprintf("%s%s = %s\n", ind, fc.GlobalVar, call)
+		}
+	}
+	return ind + call + "\n"
 }
 
 // funcLiteral 生成一个 &UserFunc{Native: ...} 的 Go 表达式（不含外层 &UserFunc{Name...}）。
