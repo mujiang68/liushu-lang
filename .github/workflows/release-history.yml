@@ -24,7 +24,7 @@ jobs:
       - name: 结束卡住的旧补发任务
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh run cancel 52962311866 --repo "$GITHUB_REPOSITORY" || true
+        run: gh run cancel 52963994490 --repo "$GITHUB_REPOSITORY" || true
 
       - name: 补发 2.0–2.13 历史 Releases
         id: publish

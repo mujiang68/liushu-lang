@@ -10,7 +10,6 @@ WORKDIR = Path(__file__).resolve().parent
 ROOT = Path(os.environ.get("GITHUB_WORKSPACE", WORKDIR.parent.parent))
 DIST = Path(os.environ.get("RUNNER_TEMP", "/tmp")) / "liushu-history-dist"
 
-# tag, version, title, target (SHA / None 表示由源码快照生成归档提交), [(asset名, CDN URL)]
 RELEASES = [
     ("v2.0.0", "2.0.0", "六书 2.0（2.0.0 · 我的世界完美移植 M1~M2.1）", None, [
         ("liushu-2.0.0-source.zip", "https://aka.doubaocdn.com/s/UA1AKAMven")]),
@@ -72,15 +71,15 @@ def fetch(url, dest):
     print("下载", dest.name, "…", flush=True)
     tmp = dest.with_suffix(dest.suffix + ".part")
     last = None
-    for attempt in range(1, 31):
+    for attempt in range(1, 11):
         if tmp.exists():
             tmp.unlink()
         try:
             u = f"{url}?r={attempt}&t={int(time.time())}"
             subprocess.run([
                 "curl", "-4", "--http1.1", "-L", "--fail", "--silent", "--show-error",
-                "--connect-timeout", "15", "--max-time", "90",
-                "--speed-limit", "1024", "--speed-time", "20",
+                "--connect-timeout", "20", "--max-time", ("900" if "windows" in dest.name else "240"),
+                "--speed-limit", "512", "--speed-time", "60",
                 "-A", "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36",
                 "-o", str(tmp), u,
             ], check=True)
@@ -95,7 +94,7 @@ def fetch(url, dest):
             last = e
             print(f"  第 {attempt} 次下载失败：{e}", flush=True)
             time.sleep(min(attempt, 5))
-    raise RuntimeError(f"下载失败（重试 30 次）：{dest.name}：{last}")
+    raise RuntimeError(f"下载失败（重试 10 次）：{dest.name}：{last}")
 
 
 def tag_exists(tag):
