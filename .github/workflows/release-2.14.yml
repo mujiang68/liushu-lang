@@ -1,5 +1,5 @@
 name: 发布六书 2.14
-# 触发构建：修复仓库源码后重新发布 2.14
+# 2.14 发布：ASCII 资产名 + 构建 Linux 引擎 + 上传 Windows/源码包
 
 on:
   push:
@@ -38,11 +38,11 @@ jobs:
         run: |
           set -e
           mkdir -p dist
-          curl -L --fail --retry 3 -o "dist/六书2.14_Windows11_x64_ARM64_发布包.zip" "https://aka.doubaocdn.com/s/UNrVLn5YJ6"
-          (cd "六书完美移植/引擎/六书2" && GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -o "$GITHUB_WORKSPACE/dist/六书_linux_x64" . && GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -trimpath -o "$GITHUB_WORKSPACE/dist/六书_linux_arm64" .)
-          git archive --format=zip --prefix="六书-2.14.0/" -o "dist/六书2.14_源码_20261231.zip" HEAD
+          curl -L --fail --retry 3 -o "dist/liushu-2.14.0-windows-x64-arm64.zip" "https://aka.doubaocdn.com/s/UNrVLn5YJ6"
+          (cd "六书完美移植/引擎/六书2" && GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -o "$GITHUB_WORKSPACE/dist/liushu-linux-x64" . && GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -trimpath -o "$GITHUB_WORKSPACE/dist/liushu-linux-arm64" .)
+          git archive --format=zip --prefix="六书-2.14.0/" -o "dist/liushu-2.14.0-source.zip" HEAD
           ls -lh dist
-          file dist/六书_linux_x64 dist/六书_linux_arm64
+          file dist/liushu-linux-x64 dist/liushu-linux-arm64
 
       - name: 创建或更新 GitHub Release
         env:
@@ -50,6 +50,10 @@ jobs:
         run: |
           set -e
           if gh release view v2.14.0 >/dev/null 2>&1; then
+            for old in "2.14_._20261231.zip" "2.14_Windows11_x64_ARM64_.zip" "default._linux_arm64" "default._linux_x64"; do
+              gh release delete-asset v2.14.0 "$old" -y || true
+            done
+            gh release edit v2.14.0 --title "六书 2.14（2.14.0）" --notes-file "工作区/2.14/RELEASE_NOTES_2.14.md"
             gh release upload v2.14.0 dist/* --clobber
           else
             gh release create v2.14.0 dist/* --target main --title "六书 2.14（2.14.0）" --notes-file "工作区/2.14/RELEASE_NOTES_2.14.md"

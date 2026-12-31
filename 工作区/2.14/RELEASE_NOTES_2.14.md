@@ -18,6 +18,6 @@
 
 ## 下载
 
-- `六书2.14_Windows11_x64_ARM64_发布包.zip`：Windows 11 x64/ARM64 引擎、原生示例 .exe、源码与使用说明。
-- `六书2.14_源码_20261231.zip`：引擎源码、文档、测试、验收日志与回归脚本。
-- `六书_linux_x64` / `六书_linux_arm64`：Linux 引擎二进制（由 GitHub Actions 从源码构建）。
+- `liushu-2.14.0-windows-x64-arm64.zip`：Windows 11 x64/ARM64 引擎、原生示例 .exe、源码与使用说明。
+- `liushu-2.14.0-source.zip`：引擎源码、文档、测试、验收日志与回归脚本。
+- `liushu-linux-x64` / `liushu-linux-arm64`：Linux 引擎二进制（由 GitHub Actions 从源码构建）。
