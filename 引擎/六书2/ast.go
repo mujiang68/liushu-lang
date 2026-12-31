@@ -1,0 +1,284 @@
+package main
+
+// ============================================================
+// 语法树（AST）
+// ============================================================
+
+// ---------- 表达式 ----------
+
+type Expr interface{ isExpr() }
+
+type Literal struct {
+	Val  Value
+	Line int
+}
+
+type InterpPart struct {
+	Lit string // 字面部分
+	E   Expr   // 如果 E != nil，这一部分是 {表达式}
+}
+
+type InterpStr struct {
+	Parts []InterpPart
+	Line  int
+}
+
+type Var struct {
+	Name string
+	Line int
+}
+
+type BinOp struct {
+	Op   string
+	L, R Expr
+	Line int
+}
+
+type UnaryOp struct {
+	Op   string
+	X    Expr
+	Line int
+}
+
+type ListLit struct {
+	Items []Expr
+	Line  int
+}
+
+type DictLit struct {
+	Keys []Expr
+	Vals []Expr
+	Line int
+}
+
+type IndexExpr struct {
+	Obj, Idx Expr
+	Line     int
+}
+
+type SliceExpr struct {
+	Obj, Start, Stop Expr
+	Line             int
+}
+
+type CallExpr struct {
+	Fn   Expr
+	Args []Expr
+	Line int
+}
+
+type MemberExpr struct {
+	Obj  Expr
+	Name string
+	Line int
+}
+
+type NewExpr struct {
+	Class string
+	Args  []Expr
+	Line  int
+}
+
+// LambdaExpr 是匿名函数：法(甲, 乙 = 2)：甲 + 乙
+type LambdaExpr struct {
+	Params     []Param
+	ReturnType string
+	Body       Expr
+	Line       int
+}
+
+func (*Literal) isExpr()    {}
+func (*InterpStr) isExpr()  {}
+func (*Var) isExpr()        {}
+func (*BinOp) isExpr()      {}
+func (*UnaryOp) isExpr()    {}
+func (*ListLit) isExpr()    {}
+func (*DictLit) isExpr()    {}
+func (*IndexExpr) isExpr()  {}
+func (*SliceExpr) isExpr()  {}
+func (*CallExpr) isExpr()   {}
+func (*MemberExpr) isExpr() {}
+func (*NewExpr) isExpr()    {}
+func (*LambdaExpr) isExpr() {}
+
+// ---------- 语句 ----------
+
+type Stmt interface{ isStmt() }
+
+type AssignStmt struct {
+	Name string
+	Val  Expr
+	Line int
+}
+
+type IndexAssignStmt struct {
+	Obj, Idx, Val Expr
+	Line          int
+}
+
+type SetFieldStmt struct {
+	Obj   Expr
+	Field string
+	Val   Expr
+	Line  int
+}
+
+type SayStmt struct {
+	Items []Expr
+	Line  int
+}
+
+type ExprStmt struct {
+	X    Expr
+	Line int
+}
+
+type IfArm struct {
+	Cond Expr
+	Body *Block
+}
+
+type IfStmt struct {
+	Arms []IfArm
+	Else *Block
+	Line int
+}
+
+type WhileStmt struct {
+	Cond Expr
+	Body *Block
+	Line int
+}
+
+type ForInStmt struct {
+	Name string
+	Iter Expr
+	Body *Block
+	Line int
+}
+
+type ForRangeStmt struct {
+	Name        string
+	Start, Stop Expr
+	Step        Expr
+	Body        *Block
+	Line        int
+}
+
+type Param struct {
+	Name    string
+	Type    string // 可选类型标注；空字符串表示不检查
+	Default Expr   // 可选默认值；nil 表示必填
+}
+
+type FuncDefStmt struct {
+	Name       string
+	Params     []Param
+	ReturnType string
+	Body       *Block
+	Line       int
+}
+
+type ClassField struct {
+	Name    string
+	Default Expr // 可以为 nil，表示默认是空
+	Line    int
+}
+
+type ClassDefStmt struct {
+	Name       string
+	Parent     string   // 可选父类名（单继承）
+	Implements []string // 可选实现的接口名（可多个）
+	Fields     []ClassField
+	Methods    []*FuncDefStmt
+	Line       int
+}
+
+// InterfaceMethod 是接口里声明的方法签名（没有方法体）。
+type InterfaceMethod struct {
+	Name       string
+	Params     []Param
+	ReturnType string
+	Line       int
+}
+
+// InterfaceDefStmt 是接口定义：接口 名字：法 方法(...) -> 类型
+type InterfaceDefStmt struct {
+	Name    string
+	Methods []InterfaceMethod
+	Line    int
+}
+
+type EnumDefStmt struct {
+	Name    string
+	Members []string
+	Line    int
+}
+
+type TryStmt struct {
+	Try       *Block
+	CatchName string
+	Catch     *Block
+	Finally   *Block
+	Line      int
+}
+
+type ThrowStmt struct {
+	Val  Expr
+	Line int
+}
+
+type MatchCase struct {
+	Patterns []Expr
+	Body     *Block
+	Line     int
+}
+
+// MatchStmt 是值匹配：匹配 表达式：情况 1：… 情况 2, 3：… 否则：…
+type MatchStmt struct {
+	Subject Expr
+	Cases   []MatchCase
+	Default *Block
+	Line    int
+}
+
+type ReturnStmt struct {
+	Val  Expr
+	Line int
+}
+
+type BreakStmt struct{ Line int }
+
+type ContinueStmt struct{ Line int }
+
+type ImportStmt struct {
+	Path string
+	Line int
+}
+
+type Block struct {
+	Stmts []Stmt
+	Line  int
+}
+
+func (*AssignStmt) isStmt()       {}
+func (*IndexAssignStmt) isStmt()  {}
+func (*SetFieldStmt) isStmt()     {}
+func (*SayStmt) isStmt()          {}
+func (*ExprStmt) isStmt()         {}
+func (*IfStmt) isStmt()           {}
+func (*WhileStmt) isStmt()        {}
+func (*ForInStmt) isStmt()        {}
+func (*ForRangeStmt) isStmt()     {}
+func (*FuncDefStmt) isStmt()      {}
+func (*ClassDefStmt) isStmt()     {}
+func (*InterfaceDefStmt) isStmt() {}
+func (*EnumDefStmt) isStmt()      {}
+func (*TryStmt) isStmt()          {}
+func (*ThrowStmt) isStmt()        {}
+func (*MatchStmt) isStmt()        {}
+func (*ReturnStmt) isStmt()       {}
+func (*BreakStmt) isStmt()        {}
+func (*ContinueStmt) isStmt()     {}
+func (*ImportStmt) isStmt()       {}
+func (*Block) isStmt()            {}
