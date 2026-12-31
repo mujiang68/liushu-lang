@@ -23,6 +23,7 @@ func init() {
 	builtins["Win32用户名"] = func(ev *Evaluator, args []Value) Value { return win32Unavailable("Win32用户名") }
 	builtins["Win32计算机名"] = func(ev *Evaluator, args []Value) Value { return win32Unavailable("Win32计算机名") }
 	builtins["Win32环境变量"] = func(ev *Evaluator, args []Value) Value { return win32Unavailable("Win32环境变量") }
+	builtins["Win32调用"] = func(ev *Evaluator, args []Value) Value { return win32Unavailable("Win32调用") }
 }
 
 func win32Unavailable(name string) Value {

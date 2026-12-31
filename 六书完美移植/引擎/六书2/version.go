@@ -11,9 +11,9 @@ import (
 // 引擎版本：本实现自己的版本号（主.次.修订），修订号不影响兼容性。
 const (
 	LangMajor     = 2
-	LangMinor     = 13
-	LangVersion   = "2.13"
-	EngineVersion = "2.13.0"
+	LangMinor     = 14
+	LangVersion   = "2.14"
+	EngineVersion = "2.14.0"
 )
 
 // 比特程序（.lsb）的格式版本号，另见 bitvm.go。
