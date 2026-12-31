@@ -481,7 +481,7 @@ func bChanRecv(ev *Evaluator, args []Value) Value {
 }
 
 func bTryChanSend(ev *Evaluator, args []Value) Value {
-	argc("尝试发送通道", args, 3, 2)
+	argc("尝试发送通道", args, 2, 2)
 	return needChannel(args[0], "尝试发送通道()").trySend(args[1])
 }
 
