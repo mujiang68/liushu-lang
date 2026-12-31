@@ -1,0 +1,333 @@
+package main
+
+import (
+	"bufio"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+)
+
+const helpText = `六书 —— 用中文写程序的语言（附：六书比特 · 用 0 和 1 写的指令体系）
+
+用法：
+  六书 程序.ls          运行一个六书程序
+  六书                   进入交互模式
+  六书 -e "代码"         直接运行一段代码
+  六书 --检查 程序.ls     只做版本检查和语法检查，不运行
+  六书 --测试 文件或目录   运行测试文件（目录下全部 .ls），断言失败会报错
+  六书 --原生编译 程序.ls [输出]  把程序 AOT 编译成独立原生可执行文件
+  六书 程序.lsb          运行比特程序（纯 0/1，见「六书 比特 --帮助」）
+  六书 比特 ...          六书比特：0/1 指令体系（运行 / 汇编 / 反汇编）
+  六书 --版本            查看语言版本与引擎版本
+  六书 --新建库 名字      在当前目录创建一个新库目录（六书包.json + 主.ls + 测试.ls）
+  六书 --库路径          打印模块搜索路径及各目录是否存在
+  六书 --帮助            显示这份帮助
+
+模块语法（2.5）：引入 "路径" 为 别名；自 "路径" 引入 甲, 乙；导出 甲, 乙；模块 名字
+`
+
+var stdin = bufio.NewReaderSize(os.Stdin, 1<<16)
+
+// readStdinLine 读一行（不带换行符）。第二个返回值：false 表示输入到头了。
+func readStdinLine() (string, bool) {
+	line, err := stdin.ReadString('\n')
+	if err != nil && line == "" {
+		return "", false
+	}
+	line = strings.TrimRight(line, "\r\n")
+	return line, true
+}
+
+func main() {
+	setConsoleUTF8()
+	os.Exit(run(os.Args[1:]))
+}
+
+func run(args []string) int {
+	if len(args) == 0 {
+		return repl()
+	}
+	switch args[0] {
+	case "-v", "--version", "--版本", "版本":
+		fmt.Printf("六书 %s ｜ 引擎 %s ｜ 比特格式 %d\n", LangVersion, EngineVersion, bitFormatVersion)
+		return 0
+	case "-h", "--help", "--帮助", "帮助":
+		fmt.Print(helpText)
+		return 0
+	case "-e":
+		if len(args) < 2 {
+			fmt.Fprintln(os.Stderr, `用法：六书 -e "代码"`)
+			return 2
+		}
+		wd, _ := os.Getwd()
+		ev := NewEvaluator(wd)
+		if execSource(ev, args[1], false) {
+			return 0
+		}
+		return 1
+	case "--检查", "检查":
+		if len(args) < 2 {
+			fmt.Fprintln(os.Stderr, "用法：六书 --检查 程序.ls")
+			return 2
+		}
+		return checkFile(args[1])
+	case "--测试", "测试":
+		return runTests(args[1:])
+	case "--原生编译", "原生编译":
+		return runNativeCompile(args[1:])
+	case "--新建库", "新建库":
+		if len(args) < 2 {
+			fmt.Fprintln(os.Stderr, "用法：六书 --新建库 名字")
+			return 2
+		}
+		return cmdNewLibrary(args[1])
+	case "--库路径", "库路径":
+		return cmdLibraryPaths()
+	case "比特", "比特机", "fyb":
+		return runBitCLI(args[1:])
+	}
+	return runFile(args[0])
+}
+
+func runFile(path string) int {
+	switch strings.ToLower(filepath.Ext(path)) {
+	case ".lsb", ".lsa":
+		return runBitFile(path)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "六书：找不到文件「%s」\n", path)
+		return 2
+	}
+	abs, _ := filepath.Abs(path)
+	ev := NewEvaluator(filepath.Dir(abs))
+	if execSource(ev, string(data), false) {
+		return 0
+	}
+	return 1
+}
+
+// checkFile 只做版本判定 + 语法检查，不执行。
+func checkFile(path string) int {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "六书：找不到文件「%s」\n", path)
+		return 2
+	}
+	src := string(data)
+
+	h := parseHeader(src)
+	if !h.Has {
+		fmt.Printf("版本检查：文件没有写版本头，按「六书 %s」处理 —— 通过。\n", LangVersion)
+	} else if e := checkHeader(h); e != nil {
+		fmt.Fprintln(os.Stderr, formatErr(e))
+		return 1
+	} else {
+		fmt.Printf("版本检查：程序声明「六书 %d.%d」，引擎 %s 可以运行 —— 通过。\n", h.Major, h.Minor, EngineVersion)
+	}
+
+	ok := true
+	func() {
+		defer func() {
+			if r := recover(); r != nil {
+				ok = false
+				if qe, is := r.(*LSErr); is {
+					fmt.Fprintln(os.Stderr, formatErr(qe))
+				} else {
+					fmt.Fprintln(os.Stderr, "六书内部错误：", r)
+				}
+			}
+		}()
+		toks := lex(src)
+		(&Parser{toks: toks}).parseProgram()
+	}()
+	if !ok {
+		return 1
+	}
+	fmt.Println("语法检查：通过。")
+	return 0
+}
+
+// execSource：解析并运行一段源码。echo=true 时（交互模式），单条表达式直接打印结果。
+func execSource(ev *Evaluator, src string, echo bool) (ok bool) {
+	defer func() {
+		if r := recover(); r != nil {
+			if qe, is := r.(*LSErr); is {
+				fmt.Fprintln(os.Stderr, formatErr(qe))
+			} else if th, is := r.(*Thrown); is {
+				fmt.Fprintf(os.Stderr, "六书错误（第 %d 行）：未捕获的抛出：%s\n", th.Line, toText(th.Val, true))
+			} else {
+				fmt.Fprintln(os.Stderr, "六书内部错误：", r)
+			}
+			ok = false
+		}
+	}()
+
+	h := parseHeader(src)
+	if e := checkHeader(h); e != nil {
+		panic(e)
+	}
+	toks := lex(src)
+	prog := (&Parser{toks: toks}).parseProgram()
+
+	if echo && len(prog.Stmts) == 1 {
+		if es, is := prog.Stmts[0].(*ExprStmt); is {
+			v := ev.eval(es.X, ev.globals)
+			if v != nil {
+				fmt.Println(toText(v, false))
+			}
+			return true
+		}
+	}
+
+	sig := ev.execBlock(prog, ev.globals)
+	if sig != nil {
+		switch sig.kind {
+		case sigBreak:
+			fmt.Fprintln(os.Stderr, "六书错误：「跳出」只能写在循环里面")
+		case sigContinue:
+			fmt.Fprintln(os.Stderr, "六书错误：「跳过」只能写在循环里面")
+		case sigReturn:
+			fmt.Fprintln(os.Stderr, "六书错误：「返」只能写在法（函数）里面")
+		}
+		return false
+	}
+	return true
+}
+
+// cmdNewLibrary 在当前目录脚手架一个新库目录。
+func cmdNewLibrary(name string) int {
+	name = strings.TrimSpace(name)
+	if name == "" || name == "." || name == ".." {
+		fmt.Fprintln(os.Stderr, "用法：六书 --新建库 名字（名字不能为空）")
+		return 2
+	}
+	if strings.ContainsAny(name, `/\:`) {
+		fmt.Fprintln(os.Stderr, "库名字里不能包含路径分隔符 / \\ :")
+		return 2
+	}
+	cwd, _ := os.Getwd()
+	dir := filepath.Join(cwd, name)
+	if info, err := os.Stat(dir); err == nil {
+		if !info.IsDir() {
+			fmt.Fprintf(os.Stderr, "已存在同名文件：%s\n", dir)
+			return 1
+		}
+		fmt.Fprintf(os.Stderr, "目录已存在：%s\n", dir)
+		return 1
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		fmt.Fprintf(os.Stderr, "创建目录失败：%v\n", err)
+		return 1
+	}
+
+	manifest := fmt.Sprintf(`{"名称":%q,"版本":"0.1.0","入口":"主.ls","说明":"","六书":"2.5"}`+"\n", name)
+	mainLs := fmt.Sprintf("#六书 2.5\n模块 %s\n法 打招呼(名字 = \"世界\") -> 文：返 \"你好，\" + 名字\n导出 打招呼\n", name)
+	testLs := fmt.Sprintf("#六书 2.5\n引入 \"主.ls\" 为 库\n断言等于(库.打招呼(\"六书\"), \"你好，六书\")\n说 \"测试通过\"\n")
+
+	files := map[string]string{
+		"六书包.json": manifest,
+		"主.ls":       mainLs,
+		"测试.ls":     testLs,
+	}
+	for fname, content := range files {
+		if err := os.WriteFile(filepath.Join(dir, fname), []byte(content), 0o644); err != nil {
+			fmt.Fprintf(os.Stderr, "写文件失败：%s\n", err)
+			return 1
+		}
+	}
+
+	fmt.Printf("已创建库「%s」：\n", name)
+	for fname := range files {
+		fmt.Printf("  %s\n", filepath.Join(dir, fname))
+	}
+	fmt.Println("下一步：")
+	fmt.Printf("  在程序里用 引入 \"%s\" 为 库  引入；运行 六书 %s/测试.ls 跑测试。\n", name, dir)
+	return 0
+}
+
+// cmdLibraryPaths 打印模块搜索路径及各目录是否存在。
+func cmdLibraryPaths() int {
+	cwd, _ := os.Getwd()
+	type labeled struct {
+		label string
+		path  string
+	}
+	var list []labeled
+	list = append(list, labeled{"当前目录", cwd})
+	if env := os.Getenv("六书路径"); env != "" {
+		for _, seg := range filepath.SplitList(env) {
+			seg = strings.TrimSpace(seg)
+			if seg == "" {
+				continue
+			}
+			if !filepath.IsAbs(seg) {
+				seg = filepath.Join(cwd, seg)
+			}
+			list = append(list, labeled{"六书路径 环境变量", seg})
+		}
+	}
+	list = append(list, labeled{"六书库", filepath.Join(cwd, "六书库")})
+	list = append(list, labeled{"标准库（当前目录）", filepath.Join(cwd, "标准库")})
+	if exe, err := os.Executable(); err == nil {
+		list = append(list, labeled{"标准库（可执行文件旁）", filepath.Join(filepath.Dir(exe), "..", "标准库")})
+	}
+
+	fmt.Println("模块搜索路径（按顺序）：")
+	for _, item := range list {
+		info, err := os.Stat(item.path)
+		exists := err == nil && info.IsDir()
+		mark := "不存在"
+		if exists {
+			mark = "存在"
+		}
+		fmt.Printf("  [%s] %s：%s\n", item.label, item.path, mark)
+	}
+	return 0
+}
+
+func repl() int {
+	wd, _ := os.Getwd()
+	ev := NewEvaluator(wd)
+	fmt.Printf("六书 %s（引擎 %s）—— 用中文写程序\n", LangVersion, EngineVersion)
+	fmt.Println("直接输入代码回车运行；以「：」结尾的代码块，空一行执行。输入「离开」退出。")
+	fmt.Println()
+
+	var buf []string
+	for {
+		prompt := "六书> "
+		if len(buf) > 0 {
+			prompt = "   ...  "
+		}
+		fmt.Print(prompt)
+		line, ok := readStdinLine()
+		if !ok {
+			fmt.Println()
+			break
+		}
+		if len(buf) == 0 {
+			s := strings.TrimSpace(line)
+			if s == "" {
+				continue
+			}
+			if s == "离开" || s == "退出" || s == "exit" || s == "quit" {
+				break
+			}
+			if strings.HasSuffix(s, "：") || strings.HasSuffix(s, ":") {
+				buf = append(buf, line)
+				continue
+			}
+			execSource(ev, line, true)
+		} else {
+			if strings.TrimSpace(line) == "" {
+				src := strings.Join(buf, "\n")
+				buf = nil
+				execSource(ev, src, true)
+			} else {
+				buf = append(buf, line)
+			}
+		}
+	}
+	return 0
+}
