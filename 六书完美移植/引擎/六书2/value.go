@@ -70,6 +70,16 @@ func toText(v Value, nested bool) string {
 		return x.Def.Name + "." + x.Name
 	case *Module:
 		return "<模块 " + x.Name + ">"
+	case *LSThread:
+		return "<线程 #" + strconv.FormatInt(x.id, 10) + ">"
+	case *LSMutex:
+		return "<锁>"
+	case *LSRWMutex:
+		return "<读写锁>"
+	case *LSChannel:
+		return "<通道>"
+	case *LSAtomic:
+		return "<原子>"
 	}
 	return "?"
 }
