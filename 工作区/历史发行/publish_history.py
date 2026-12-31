@@ -134,9 +134,7 @@ def ensure_release(tag, version, title, target, assets):
         return
     cmd = ["gh", "release", "create", tag, *[str(p) for p in assets],
            "--title", title, "--notes-file", str(notes)]
-    if not tag_exists(tag):
-        if not target:
-            raise RuntimeError(f"{tag} 标签不存在且没有目标提交")
+    if not tag_exists(tag) and target:
         cmd += ["--target", target]
     run(cmd, cwd=ROOT)
 
