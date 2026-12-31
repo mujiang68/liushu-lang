@@ -98,5 +98,6 @@ func runOneTestFile(path string) (errMsg string) {
 	if sig != nil {
 		return "测试文件最外层出现了不该出现的「返 / 跳出 / 跳过」"
 	}
+	ev.waitAllThreads()
 	return ""
 }
