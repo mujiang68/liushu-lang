@@ -62,6 +62,14 @@ func init() {
 	builtins["结构偏移"] = bStructOffset
 	builtins["结构写"] = bStructWrite
 	builtins["结构读"] = bStructRead
+	builtins["对齐结构大小"] = bStructAlignedSize
+	builtins["对齐结构偏移"] = bStructAlignedOffset
+	builtins["对齐结构写"] = bStructAlignedWrite
+	builtins["对齐结构读"] = bStructAlignedRead
+	builtins["内存填充"] = bMemFill
+	builtins["内存复制"] = bMemCopy
+	builtins["内存比较"] = bMemCompare
+	builtins["内存清零"] = bMemZero
 }
 
 // ---------- 固定宽度整数 ----------
@@ -425,4 +433,188 @@ func bStructRead(ev *Evaluator, args []Value) Value {
 		off += sz
 	}
 	return out
+}
+
+// ---------- 自然对齐结构体布局（C ABI 风格） ----------
+
+func llAlignUp(n, align int) int {
+	if align <= 1 {
+		return n
+	}
+	rem := n % align
+	if rem == 0 {
+		return n
+	}
+	return n + (align - rem)
+}
+
+func llFieldAlign(kind string) int {
+	sz, _ := llKindSize(kind)
+	if sz > 8 {
+		return 8
+	}
+	return sz
+}
+
+func llAlignedOffsets(kinds []string) ([]int, int) {
+	offs := make([]int, len(kinds))
+	off := 0
+	maxAlign := 1
+	for i, k := range kinds {
+		a := llFieldAlign(k)
+		if a > maxAlign {
+			maxAlign = a
+		}
+		off = llAlignUp(off, a)
+		offs[i] = off
+		sz, _ := llKindSize(k)
+		off += sz
+	}
+	total := llAlignUp(off, maxAlign)
+	return offs, total
+}
+
+func bStructAlignedSize(ev *Evaluator, args []Value) Value {
+	argc("对齐结构大小", args, 1, 1)
+	s, ok := args[0].(string)
+	if !ok {
+		errf(0, "对齐结构大小() 的布局必须是文字，如 \"整数8,整数32,浮点64\"")
+	}
+	kinds := llLayoutKinds(s, "对齐结构大小")
+	_, total := llAlignedOffsets(kinds)
+	return float64(total)
+}
+
+func bStructAlignedOffset(ev *Evaluator, args []Value) Value {
+	argc("对齐结构偏移", args, 2, 2)
+	s, ok := args[0].(string)
+	if !ok {
+		errf(0, "对齐结构偏移() 的布局必须是文字")
+	}
+	kinds := llLayoutKinds(s, "对齐结构偏移")
+	idx := asInt(args[1], 0, "对齐结构偏移() 的字段序号")
+	if idx < 0 || idx >= len(kinds) {
+		errf(0, "对齐结构偏移() 的字段序号 %d 越界（共 %d 个字段，从 0 开始）", idx, len(kinds))
+	}
+	offs, _ := llAlignedOffsets(kinds)
+	return float64(offs[idx])
+}
+
+func bStructAlignedWrite(ev *Evaluator, args []Value) Value {
+	argc("对齐结构写", args, 3, 3)
+	layout, ok := args[0].(string)
+	if !ok {
+		errf(0, "对齐结构写() 的布局必须是文字")
+	}
+	kinds := llLayoutKinds(layout, "对齐结构写")
+	base := uint64(toInt64(args[1], 0, "对齐结构写() 的地址"))
+	vals, ok := args[2].(*List)
+	if !ok {
+		errf(0, "对齐结构写() 的值必须是列表，得到的是 %s", toText(args[2], true))
+	}
+	if vals.Len() != len(kinds) {
+		errf(0, "对齐结构写() 需要 %d 个字段值，给了 %d 个", len(kinds), vals.Len())
+	}
+	offs, total := llAlignedOffsets(kinds)
+	// 先按总大小做一次边界检查，避免字段写到越界一半才报错
+	_ = llCheck(base, total)
+	for i, k := range kinds {
+		llWriteKind(k, base+uint64(offs[i]), vals.Pick(i), "对齐结构写")
+	}
+	return float64(total)
+}
+
+func bStructAlignedRead(ev *Evaluator, args []Value) Value {
+	argc("对齐结构读", args, 2, 2)
+	layout, ok := args[0].(string)
+	if !ok {
+		errf(0, "对齐结构读() 的布局必须是文字")
+	}
+	kinds := llLayoutKinds(layout, "对齐结构读")
+	base := uint64(toInt64(args[1], 0, "对齐结构读() 的地址"))
+	offs, total := llAlignedOffsets(kinds)
+	_ = llCheck(base, total)
+	out := &List{Items: make([]Value, 0, len(kinds))}
+	for i, k := range kinds {
+		out.AppendVal(llReadKind(k, base+uint64(offs[i]), "对齐结构读"))
+	}
+	return out
+}
+
+// ---------- 内存块操作 ----------
+
+func bMemFill(ev *Evaluator, args []Value) Value {
+	argc("内存填充", args, 3, 3)
+	addr := uint64(toInt64(args[0], 0, "内存填充() 的地址"))
+	val := asInt(args[1], 0, "内存填充() 的字节值")
+	n := asInt(args[2], 0, "内存填充() 的长度")
+	if n < 0 {
+		errf(0, "内存填充() 的长度不能是负数")
+	}
+	off := llCheck(addr, n)
+	b := byte(val)
+	llMem.mu.Lock()
+	for i := 0; i < n; i++ {
+		llMem.data[off+i] = b
+	}
+	llMem.mu.Unlock()
+	return float64(n)
+}
+
+func bMemZero(ev *Evaluator, args []Value) Value {
+	argc("内存清零", args, 2, 2)
+	addr := uint64(toInt64(args[0], 0, "内存清零() 的地址"))
+	n := asInt(args[1], 0, "内存清零() 的长度")
+	if n < 0 {
+		errf(0, "内存清零() 的长度不能是负数")
+	}
+	off := llCheck(addr, n)
+	llMem.mu.Lock()
+	for i := 0; i < n; i++ {
+		llMem.data[off+i] = 0
+	}
+	llMem.mu.Unlock()
+	return float64(n)
+}
+
+func bMemCopy(ev *Evaluator, args []Value) Value {
+	argc("内存复制", args, 3, 3)
+	dst := uint64(toInt64(args[0], 0, "内存复制() 的目标地址"))
+	src := uint64(toInt64(args[1], 0, "内存复制() 的源地址"))
+	n := asInt(args[2], 0, "内存复制() 的长度")
+	if n < 0 {
+		errf(0, "内存复制() 的长度不能是负数")
+	}
+	doff := llCheck(dst, n)
+	soff := llCheck(src, n)
+	llMem.mu.Lock()
+	copy(llMem.data[doff:doff+n], llMem.data[soff:soff+n])
+	llMem.mu.Unlock()
+	return float64(n)
+}
+
+func bMemCompare(ev *Evaluator, args []Value) Value {
+	argc("内存比较", args, 3, 3)
+	a := uint64(toInt64(args[0], 0, "内存比较() 的第一个地址"))
+	b := uint64(toInt64(args[1], 0, "内存比较() 的第二个地址"))
+	n := asInt(args[2], 0, "内存比较() 的长度")
+	if n < 0 {
+		errf(0, "内存比较() 的长度不能是负数")
+	}
+	aoff := llCheck(a, n)
+	boff := llCheck(b, n)
+	llMem.mu.Lock()
+	for i := 0; i < n; i++ {
+		x, y := llMem.data[aoff+i], llMem.data[boff+i]
+		if x < y {
+			llMem.mu.Unlock()
+			return float64(-1)
+		}
+		if x > y {
+			llMem.mu.Unlock()
+			return float64(1)
+		}
+	}
+	llMem.mu.Unlock()
+	return float64(0)
 }
