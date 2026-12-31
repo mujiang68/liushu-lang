@@ -20,6 +20,12 @@ jobs:
         with:
           fetch-depth: 0
 
+      - name: 整理公开文档措辞
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python3 工作区/历史发行/cleanup_public_wording.py
+
       - name: 补发 2.0–2.13 历史 Releases
         id: publish
         continue-on-error: true
@@ -43,3 +49,12 @@ jobs:
           } > /tmp/history-failure.md
           gh issue create --title "自动诊断：历史 Releases 补发失败 $(date -u +%Y-%m-%dT%H:%M:%SZ)" --body-file /tmp/history-failure.md || true
           exit 1
+
+      - name: 成功后关闭诊断 Issue
+        if: steps.publish.outcome == 'success'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh issue list --state open --search "自动诊断：历史 Releases 补发失败 in:title" --json number --jq '.[].number' | while read -r n; do
+            [ -n "$n" ] && gh issue close "$n" --comment "后续补发已成功，自动关闭此诊断记录。"
+          done
