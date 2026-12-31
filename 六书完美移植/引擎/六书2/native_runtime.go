@@ -629,6 +629,7 @@ func nRun() (code int) {
 	nRunEval = ev
 	nClassFields = map[*Class][]nFieldDef{}
 	nMain(ev, ev.globals)
+	ev.waitAllThreads()
 	return 0
 }
 `
