@@ -1,13 +1,14 @@
 package main
 
 // ============================================================
-// 六书 2.1 原生编译器（核心语言 AOT → Go 源码 → 原生二进制）
+// 六书 2.1 / 2.11 原生编译器（核心语言 AOT → 原生二进制）
 //
 // 思路：
 //   1. 解析 .ls、递归展开「引入」；
 //   2. 把语法树翻译成 Go 源码（控制流、循环、函数、类方法都是真正的 Go 代码）；
-//   3. 借用六书引擎的运行时（值、标准库、类/对象、枚举），生成一个独立的 ELF 可执行文件；
+//   3. 借用六书引擎的运行时（值、标准库、类/对象、枚举），按指定平台目标编译成独立原生二进制；
 //   4. 被嵌套函数/匿名函数引用的变量仍走环境表，纯局部变量则直接编译成 Go 局部变量。
+// 2.11：支持 --目标 交叉产出 Linux ELF / Windows PE(.exe) / macOS Mach-O，并二次校验产物格式与架构。
 // ============================================================
 
 import (
@@ -22,37 +23,45 @@ import (
 	"strings"
 )
 
-const nativeUsage = `用法：六书 --原生编译 程序.ls [输出文件]
-  把六书程序 AOT 编译成独立原生可执行文件（默认输出到当前目录，文件名同程序名）。
+const nativeUsage = `用法：六书 --原生编译 [--目标 目标] 程序.ls [输出文件]
+  把六书程序 AOT 编译成独立原生可执行文件（默认输出到当前目录，文件名同程序名；Windows 目标默认加 .exe）。
+
+  可用 --目标（不写时默认当前平台）：
+    linux-x64       Linux x86-64（ELF64）
+    linux-arm64     Linux ARM64（ELF64）
+    windows-x64     Windows 11 x64（PE32+ .exe）
+    windows-arm64   Windows 11 ARM64（PE32+ .exe）
+    darwin-x64      macOS x86-64（Mach-O）
+    darwin-arm64    macOS Apple Silicon（Mach-O）
+  --目标 可写在程序路径前或后，也支持 --目标=windows-x64。
+  产物生成后会二次校验文件格式与 CPU 架构，确认与目标一致。
 
 原生编译当前支持：核心语法、函数/匿名函数/默认参数、类与单继承、接口/实现、枚举、
 尝试/捕获/抛出/最后、引入（编译期展开）、列表/字典/字符串/数字、常用标准库
 （映射/过滤/归约/排序按/摘要/Base64/正则/文件/结构化文本等），并对数值局部变量做 float64 特化。
+2.9/2.10/2.11 的线程、锁、通道、原子数、逻辑核心数/自动并发度、系统名称/处理器架构在原生编译中同样支持；
+Windows 目标启用 UTF-8 控制台代码页，中文输出不乱码。
 暂不支持：图形窗口/三维/鼠标、我的世界联机等运行时内置模块；函数内部定义类/接口；
 「尝试/捕获/最后」里跳出外层的「返/跳出/跳过」（请先用变量接住结果，出了尝试块再返回）。
-（图形/联机程序请继续用 六书 程序.ls 解释执行。2.9/2.10 多线程、锁、通道、原子数、逻辑核心数/自动并发度在原生编译中同样支持。）
+（图形/联机程序请继续用 六书 程序.ls 解释执行。）
 `
 
 func runNativeCompile(args []string) int {
-	if len(args) < 1 || args[0] == "-h" || args[0] == "--帮助" {
+	if len(args) == 0 {
 		fmt.Print(nativeUsage)
-		if len(args) < 1 {
-			return 2
-		}
-		return 0
+		return 2
 	}
-	input := args[0]
-	output := ""
-	if len(args) >= 2 {
-		output = args[1]
-	} else {
-		base := filepath.Base(input)
-		output = strings.TrimSuffix(base, filepath.Ext(base))
-		if output == "" || output == base {
-			output += ".bin"
+	for _, a := range args {
+		if a == "-h" || a == "--帮助" || a == "--help" {
+			fmt.Print(nativeUsage)
+			return 0
 		}
 	}
-	output, _ = filepath.Abs(output)
+	opts, perr := parseNativeCompileArgs(args)
+	if perr != nil {
+		fmt.Fprintf(os.Stderr, "原生编译参数错误：%v\n", perr)
+		return 2
+	}
 
 	var lsErr *LSErr
 	func() {
@@ -65,7 +74,7 @@ func runNativeCompile(args []string) int {
 				}
 			}
 		}()
-		err := nativeCompileFile(input, output)
+		err := nativeCompileFile(opts.input, opts.output, opts.target)
 		if err != nil {
 			if e, ok := err.(*LSErr); ok {
 				lsErr = e
@@ -78,8 +87,66 @@ func runNativeCompile(args []string) int {
 		fmt.Fprintln(os.Stderr, formatErr(lsErr))
 		return 1
 	}
-	fmt.Printf("原生编译成功：%s\n", output)
+	fmt.Printf("原生编译成功（%s）：%s\n", opts.target.Name, opts.output)
 	return 0
+}
+
+type nativeCompileOptions struct {
+	input  string
+	output string
+	target nativeTarget
+}
+
+func parseNativeCompileArgs(args []string) (nativeCompileOptions, error) {
+	var opts nativeCompileOptions
+	var pos []string
+	targetName := ""
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if a == "--目标" || a == "-目标" {
+			if i+1 >= len(args) {
+				return opts, fmt.Errorf("--目标 后面缺少目标名；可用目标：%s", nativeTargetNames())
+			}
+			targetName = args[i+1]
+			i++
+			continue
+		}
+		if strings.HasPrefix(a, "--目标=") {
+			targetName = strings.TrimPrefix(a, "--目标=")
+			if targetName == "" {
+				return opts, fmt.Errorf("--目标= 后面缺少目标名；可用目标：%s", nativeTargetNames())
+			}
+			continue
+		}
+		if strings.HasPrefix(a, "-") && a != "-" {
+			return opts, fmt.Errorf("未知选项「%s」；可用目标：%s", a, nativeTargetNames())
+		}
+		pos = append(pos, a)
+	}
+	if len(pos) == 0 {
+		return opts, fmt.Errorf("缺少六书源文件路径")
+	}
+	if len(pos) > 2 {
+		return opts, fmt.Errorf("参数太多：只接受 程序.ls [输出文件]")
+	}
+	t, err := resolveNativeTarget(targetName)
+	if err != nil {
+		return opts, err
+	}
+	opts.target = t
+	opts.input = pos[0]
+	if len(pos) == 2 {
+		opts.output = pos[1]
+	} else {
+		base := filepath.Base(opts.input)
+		stem := strings.TrimSuffix(base, filepath.Ext(base))
+		if stem == "" || stem == base {
+			stem = base + ".bin"
+		}
+		opts.output = stem + t.Ext
+	}
+	opts.output, _ = filepath.Abs(opts.output)
+	return opts, nil
 }
 
 // findEngineSourceDir 找到六书引擎的 Go 源码目录（原生编译需要把运行时源码和生成的 Go 代码一起编译）。
@@ -106,7 +173,7 @@ func findEngineSourceDir() (string, error) {
 	return "", fmt.Errorf("原生编译找不到六书引擎源码目录（需要 eval.go 所在目录）")
 }
 
-func nativeCompileFile(input, output string) error {
+func nativeCompileFile(input, output string, target nativeTarget) error {
 	data, err := os.ReadFile(input)
 	if err != nil {
 		return &LSErr{Msg: fmt.Sprintf("原生编译找不到文件「%s」", input)}
@@ -144,7 +211,7 @@ func nativeCompileFile(input, output string) error {
 	formatted, ferr := format.Source(out.Bytes())
 	if ferr != nil {
 		// 出错时把生成代码写到临时文件帮助排查（不展示给用户）
-		debugPath := "/tmp/liushu_native_broken.go"
+		debugPath := filepath.Join(os.TempDir(), "liushu_native_broken.go")
 		_ = os.WriteFile(debugPath, out.Bytes(), 0644)
 		return &LSErr{Msg: fmt.Sprintf("原生编译生成 Go 代码失败：%v（调试文件 %s）", ferr, debugPath)}
 	}
@@ -166,8 +233,10 @@ func nativeCompileFile(input, output string) error {
 		"ast.go": true, "lexer.go": true, "parser.go": true, "eval.go": true, "eval_data.go": true,
 		"value.go": true, "builtins.go": true, "stdlib.go": true, "errors.go": true, "version.go": true,
 		"module.go": true, "ext.go": true,
-		"concurrency.go":   true,
-		"console_other.go": true,
+		"concurrency.go":     true,
+		"platform.go":        true,
+		"console_other.go":   true,
+		"console_windows.go": true,
 	}
 	entries, err := os.ReadDir(engineDir)
 	if err != nil {
@@ -203,18 +272,22 @@ func nativeCompileFile(input, output string) error {
 	}
 	cmd := exec.Command(goBin, "build", "-o", output, ".")
 	cmd.Dir = tmp
-	// 纯核心语言原生编译不依赖 X11/EGL：关闭 cgo，走纯 Go 图形占位后端，产出静态独立可执行文件
-	cmd.Env = append(os.Environ(), "CGO_ENABLED=0")
+	// 纯核心语言原生编译不依赖 X11/EGL：关闭 cgo；按目标设置 GOOS/GOARCH，
+	// 平台控制台文件由 Go 构建约束自动选择（Windows 用 console_windows.go，其余用 console_other.go）。
+	cmd.Env = append(os.Environ(), "CGO_ENABLED=0", "GOOS="+target.GOOS, "GOARCH="+target.GOARCH)
 	buildOut, berr := cmd.CombinedOutput()
 	if berr != nil {
 		msg := strings.TrimSpace(string(buildOut))
 		if len(msg) > 1200 {
 			msg = msg[:1200] + "…"
 		}
-		return &LSErr{Msg: "原生编译的 Go 编译器报错：\n" + msg}
+		return &LSErr{Msg: fmt.Sprintf("原生编译（目标 %s）的 Go 编译器报错：\n%s", target.Name, msg)}
 	}
 	if st, serr := os.Stat(output); serr != nil || st.Size() == 0 {
 		return &LSErr{Msg: fmt.Sprintf("原生编译：Go 编译命令已结束，但没有找到输出文件「%s」（%v；编译器输出：%s）", output, serr, strings.TrimSpace(string(buildOut)))}
+	}
+	if verr := verifyNativeBinary(output, target); verr != nil {
+		return &LSErr{Msg: verr.Error()}
 	}
 	return nil
 }
