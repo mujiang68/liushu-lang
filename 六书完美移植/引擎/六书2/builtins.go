@@ -1,7 +1,6 @@
 package main
 
 import (
-	"fmt"
 	"math"
 	"math/rand"
 	"os"
@@ -77,7 +76,7 @@ func bText(ev *Evaluator, args []Value) Value {
 func bInput(ev *Evaluator, args []Value) Value {
 	argc("输入", args, 0, 1)
 	if len(args) == 1 {
-		fmt.Print(toText(args[0], false))
+		lsPrint(toText(args[0], false))
 	}
 	line, ok := readStdinLine()
 	if !ok {
