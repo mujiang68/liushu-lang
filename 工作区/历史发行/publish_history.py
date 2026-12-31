@@ -72,30 +72,30 @@ def fetch(url, dest):
     print("下载", dest.name, "…", flush=True)
     tmp = dest.with_suffix(dest.suffix + ".part")
     last = None
-    for attempt in range(1, 9):
+    for attempt in range(1, 31):
         if tmp.exists():
             tmp.unlink()
         try:
+            u = f"{url}?r={attempt}&t={int(time.time())}"
             subprocess.run([
-                "curl", "-L", "--fail", "--silent", "--show-error",
-                "--retry", "3", "--retry-all-errors", "--retry-delay", "3",
-                "--connect-timeout", "30", "--max-time", "600",
+                "curl", "-4", "--http1.1", "-L", "--fail", "--silent", "--show-error",
+                "--connect-timeout", "15", "--max-time", "90",
+                "--speed-limit", "1024", "--speed-time", "20",
                 "-A", "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36",
-                "-o", str(tmp), url,
+                "-o", str(tmp), u,
             ], check=True)
             if not tmp.exists() or tmp.stat().st_size == 0:
                 raise RuntimeError("下载结果为空")
             subprocess.run(["unzip", "-tq", str(tmp)], check=True,
                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             tmp.replace(dest)
-            print(f"  {dest.name}: {dest.stat().st_size:,} 字节，zip 校验通过", flush=True)
-            time.sleep(1.5)
+            print(f"  {dest.name}: {dest.stat().st_size:,} 字节，zip 校验通过（第 {attempt} 次尝试）", flush=True)
             return
         except Exception as e:
             last = e
             print(f"  第 {attempt} 次下载失败：{e}", flush=True)
-            time.sleep(min(5 * attempt, 20))
-    raise RuntimeError(f"下载失败（重试 8 次）：{dest.name}：{last}")
+            time.sleep(min(attempt, 5))
+    raise RuntimeError(f"下载失败（重试 30 次）：{dest.name}：{last}")
 
 
 def tag_exists(tag):

@@ -1,11 +1,16 @@
 name: 补发六书历史 Releases（2.0–2.13）
 
 on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/release-history.yml'
   workflow_dispatch:
 
 permissions:
   contents: write
   issues: write
+  actions: write
 
 jobs:
   publish-history:
@@ -15,6 +20,11 @@ jobs:
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
+
+      - name: 结束卡住的旧补发任务
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh run cancel 52962311866 --repo "$GITHUB_REPOSITORY" || true
 
       - name: 补发 2.0–2.13 历史 Releases
         id: publish
