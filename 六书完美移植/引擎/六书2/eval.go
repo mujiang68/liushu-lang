@@ -6,13 +6,14 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
+	"sync/atomic"
 )
 
 // Value 是六书里所有运行时值的总称：
 // nil（空）、bool（真/假）、float64（数）、string（文）、
 // *List（列）、*Dict（典）、*UserFunc / *Builtin（法）。
 type Value = any
-
 
 // BoundMethod 是绑定到某个对象的成员函数（调用时自动带上「自我」）。
 type BoundMethod struct {
@@ -50,7 +51,8 @@ type Env struct {
 	vars     map[string]Value
 	consts   map[string]bool // 2.3：常量绑定，不允许被重新赋值
 	parent   *Env
-	readonly bool // 内置函数所在的根环境，不允许被赋值覆盖
+	readonly bool         // 内置函数所在的根环境，不允许被赋值覆盖
+	mu       sync.RWMutex // 2.9：每个作用域独立加锁；局部环境归单线程所有，全局环境由多线程共享
 }
 
 func NewEnv(parent *Env) *Env {
@@ -60,7 +62,10 @@ func NewEnv(parent *Env) *Env {
 // has 判断名字在当前环境链里是否已定义（不抛错）。
 func (e *Env) has(name string) bool {
 	for x := e; x != nil; x = x.parent {
-		if _, ok := x.vars[name]; ok {
+		x.mu.RLock()
+		_, ok := x.vars[name]
+		x.mu.RUnlock()
+		if ok {
 			return true
 		}
 	}
@@ -75,12 +80,26 @@ func (e *Env) get(name string, line int) Value {
 // 错误信息里额外提示「先定义法」。
 func (e *Env) getCall(name string, line int, callCtx bool) Value {
 	for x := e; x != nil; x = x.parent {
-		if v, ok := x.vars[name]; ok {
+		x.mu.RLock()
+		v, ok := x.vars[name]
+		x.mu.RUnlock()
+		if ok {
 			return v
 		}
 	}
 	errf(line, "%s", e.undefinedMsg(name, callCtx))
 	return nil
+}
+
+// snapshotVars 复制当前环境的变量表（模块导出等需要遍历时使用，避免无锁直接读 map）。
+func (e *Env) snapshotVars() map[string]Value {
+	e.mu.RLock()
+	out := make(map[string]Value, len(e.vars))
+	for k, v := range e.vars {
+		out[k] = v
+	}
+	e.mu.RUnlock()
+	return out
 }
 
 // undefinedMsg 拼出未定义名字的中文报错，附 Levenshtein 就近建议（最多 3 个）。
@@ -107,9 +126,11 @@ func (e *Env) undefinedMsg(name string, callCtx bool) string {
 func (e *Env) suggestNames(name string) []string {
 	pool := map[string]bool{}
 	for x := e; x != nil; x = x.parent {
+		x.mu.RLock()
 		for n := range x.vars {
 			pool[n] = true
 		}
+		x.mu.RUnlock()
 	}
 	for n := range builtins {
 		pool[n] = true
@@ -209,34 +230,46 @@ func (e *Env) assign(name string, v Value) {
 // assignLine：与 assign 相同，但发现同名常量时报错（带行号）。
 func (e *Env) assignLine(name string, v Value, line int) {
 	for x := e; x != nil; x = x.parent {
-		if _, ok := x.vars[name]; ok {
+		x.mu.RLock()
+		_, exists := x.vars[name]
+		x.mu.RUnlock()
+		if exists {
 			if x.readonly {
 				break
 			}
+			x.mu.Lock()
 			if x.consts[name] {
+				x.mu.Unlock()
 				errf(line, "常量「%s」不能重新赋值", name)
 			}
 			x.vars[name] = v
+			x.mu.Unlock()
 			return
 		}
 	}
+	e.mu.Lock()
 	e.vars[name] = v
+	e.mu.Unlock()
 }
 
 func (e *Env) define(name string, v Value) {
+	e.mu.Lock()
 	e.vars[name] = v
 	if e.consts != nil {
 		delete(e.consts, name)
 	}
+	e.mu.Unlock()
 }
 
 // defineConst：在当前作用域绑定一个常量（2.3）。
 func (e *Env) defineConst(name string, v Value) {
+	e.mu.Lock()
 	if e.consts == nil {
 		e.consts = map[string]bool{}
 	}
 	e.vars[name] = v
 	e.consts[name] = true
+	e.mu.Unlock()
 }
 
 // destructure：把列表按顺序拆给多个变量（2.3 解构声明）。
@@ -267,18 +300,32 @@ type signal struct {
 
 // ---------- 求值器 ----------
 
+// moduleStore 是同一求值器（含模块子求值器）共享的模块加载缓存与并发协调状态。
+type moduleStore struct {
+	mu       sync.Mutex
+	modules  map[string]*Module
+	loaded   map[string]bool
+	inflight map[string]*moduleFlight
+}
+
+type moduleFlight struct {
+	done chan struct{}
+	mod  *Module
+	err  any
+}
+
 type Evaluator struct {
 	globals    *Env
 	builtinEnv *Env
-	callDepth  int
+	callDepth  atomic.Int64
 	baseDir    string
-	loaded     map[string]bool
-	// 2.5 模块系统
-	modules      map[string]*Module // 按绝对路径缓存的模块命名空间
-	loading      map[string]bool    // 正在加载中的模块（循环引入检测）
-	loadingStack []string
-	curExports   []string // 当前正在执行的模块收集到的显式导出名
-	curModuleName string  // 当前正在执行的模块声明名
+	store      *moduleStore
+	// 2.5 模块系统（加载链是每个求值器自己的一条，支持多线程同时加载）
+	loadingStack  []string
+	curExports    []string // 当前正在执行的模块收集到的显式导出名
+	curModuleName string   // 当前正在执行的模块声明名
+	// 2.9 多线程：所有线程注册到同一个共享表，便于顶层自动等待
+	threadReg *threadRegistry
 }
 
 func NewEvaluator(baseDir string) *Evaluator {
@@ -291,9 +338,24 @@ func NewEvaluator(baseDir string) *Evaluator {
 		globals:    NewEnv(builtinEnv),
 		builtinEnv: builtinEnv,
 		baseDir:    baseDir,
-		loaded:     map[string]bool{},
-		modules:    map[string]*Module{},
-		loading:    map[string]bool{},
+		store: &moduleStore{
+			modules:  map[string]*Module{},
+			loaded:   map[string]bool{},
+			inflight: map[string]*moduleFlight{},
+		},
+		threadReg: newThreadRegistry(),
+	}
+}
+
+// childForDir 生成一个共享模块缓存/线程表的子求值器，用于并发安全地加载模块。
+func (ev *Evaluator) childForDir(dir string, globals *Env, stack []string) *Evaluator {
+	return &Evaluator{
+		globals:      globals,
+		builtinEnv:   ev.builtinEnv,
+		baseDir:      dir,
+		store:        ev.store,
+		loadingStack: stack,
+		threadReg:    ev.threadReg,
 	}
 }
 
@@ -370,7 +432,7 @@ func (ev *Evaluator) execStmt(s Stmt, env *Env) *signal {
 		for i, it := range st.Items {
 			parts[i] = toText(ev.eval(it, env), false)
 		}
-		fmt.Println(strings.Join(parts, " "))
+		lsPrintln(strings.Join(parts, " "))
 		return nil
 
 	case *ExprStmt:
@@ -1283,12 +1345,12 @@ func (ev *Evaluator) invokeUser(f *UserFunc, args []Value, line int, self *Objec
 		}
 		errf(line, "「%s」需要 %d 到 %d 个参数，却给了 %d 个", f.Name, required, len(f.Params), len(args))
 	}
-	ev.callDepth++
-	if ev.callDepth > 2000 {
-		ev.callDepth--
+	ev.callDepth.Add(1)
+	if ev.callDepth.Load() > 2000 {
+		ev.callDepth.Add(-1)
 		errf(line, "函数一层套一层太深了（超过 2000 层），可能是忘了写结束条件")
 	}
-	defer func() { ev.callDepth-- }()
+	defer ev.callDepth.Add(-1)
 
 	local := NewEnv(f.Closure)
 	if self != nil {
@@ -1363,6 +1425,21 @@ func (ev *Evaluator) matchesType(v Value, t string) bool {
 	case "模块":
 		_, ok := v.(*Module)
 		return ok
+	case "线程":
+		_, ok := v.(*LSThread)
+		return ok
+	case "锁", "互斥锁", "读写锁":
+		switch v.(type) {
+		case *LSMutex, *LSRWMutex:
+			return true
+		}
+		return false
+	case "通道":
+		_, ok := v.(*LSChannel)
+		return ok
+	case "原子", "原子数":
+		_, ok := v.(*LSAtomic)
+		return ok
 	default:
 		switch x := v.(type) {
 		case *Object:
@@ -1414,6 +1491,16 @@ func valueTypeName(v Value) string {
 		return "接口类型"
 	case *Module:
 		return "模块"
+	case *LSThread:
+		return "线程"
+	case *LSMutex:
+		return "锁"
+	case *LSRWMutex:
+		return "读写锁"
+	case *LSChannel:
+		return "通道"
+	case *LSAtomic:
+		return "原子"
 	}
 	return "未知"
 }
@@ -1492,9 +1579,12 @@ func (ev *Evaluator) doImportLegacy(path string, line int) {
 		errf(line, "引入不了「%s」：找不到这个文件", path)
 	}
 	abs := res.Abs
-	if ev.loaded[abs] {
+	ev.store.mu.Lock()
+	if ev.store.loaded[abs] {
+		ev.store.mu.Unlock()
 		return
 	}
+	ev.store.mu.Unlock()
 	data, rerr := readModuleSource(abs)
 	if rerr != nil {
 		errf(line, "引入不了「%s」：找不到这个文件", path)
@@ -1505,14 +1595,18 @@ func (ev *Evaluator) doImportLegacy(path string, line int) {
 		e.Line = line
 		panic(e)
 	}
-	ev.loaded[abs] = true
-	old := ev.baseDir
-	ev.baseDir = filepath.Dir(abs)
-	defer func() { ev.baseDir = old }()
+	ev.store.mu.Lock()
+	if ev.store.loaded[abs] {
+		ev.store.mu.Unlock()
+		return
+	}
+	ev.store.loaded[abs] = true
+	ev.store.mu.Unlock()
 
+	child := ev.childForDir(filepath.Dir(abs), ev.globals, ev.loadingStack)
 	toks := lex(src)
 	prog := (&Parser{toks: toks}).parseProgram()
-	sig := ev.execBlock(prog, ev.globals)
+	sig := child.execBlock(prog, ev.globals)
 	if sig != nil {
 		errf(line, "被引入的「%s」里出现了不该出现在最外层的「返 / 跳出 / 跳过」", path)
 	}
@@ -1521,6 +1615,7 @@ func (ev *Evaluator) doImportLegacy(path string, line int) {
 // ---------- 2.5 模块加载 ----------
 
 // loadModule 按绝对路径缓存加载模块：独立环境、只执行一次、循环引入检测。
+// 2.9：多个线程同时加载同一模块时，后到者等待先到者完成，不会重复执行或写坏缓存。
 func (ev *Evaluator) loadModule(path string, line int) *Module {
 	res, lerr := resolveModulePath(path, ev.baseDir)
 	if lerr != nil {
@@ -1528,24 +1623,56 @@ func (ev *Evaluator) loadModule(path string, line int) *Module {
 		panic(lerr)
 	}
 	abs := res.Abs
-	if m, ok := ev.modules[abs]; ok {
+	for _, c := range ev.loadingStack {
+		if c == abs {
+			chain := append(append([]string{}, ev.loadingStack...), abs)
+			names := make([]string, len(chain))
+			for i, c := range chain {
+				names[i] = filepath.Base(c)
+			}
+			errf(line, "模块循环引入：%s", strings.Join(names, " → "))
+		}
+	}
+	ev.store.mu.Lock()
+	if m, ok := ev.store.modules[abs]; ok {
+		ev.store.mu.Unlock()
 		return m
 	}
-	if ev.loading[abs] {
-		chain := append(append([]string{}, ev.loadingStack...), abs)
-		names := make([]string, len(chain))
-		for i, c := range chain {
-			names[i] = filepath.Base(c)
+	if fl, ok := ev.store.inflight[abs]; ok {
+		ev.store.mu.Unlock()
+		<-fl.done
+		if fl.err != nil {
+			panic(fl.err)
 		}
-		errf(line, "模块循环引入：%s", strings.Join(names, " → "))
+		return fl.mod
 	}
-	ev.loading[abs] = true
-	ev.loadingStack = append(ev.loadingStack, abs)
-	defer func() {
-		delete(ev.loading, abs)
-		ev.loadingStack = ev.loadingStack[:len(ev.loadingStack)-1]
+	fl := &moduleFlight{done: make(chan struct{})}
+	ev.store.inflight[abs] = fl
+	ev.store.mu.Unlock()
+
+	func() {
+		defer func() {
+			if r := recover(); r != nil {
+				fl.err = r
+			}
+		}()
+		fl.mod = ev.loadModuleBody(res, abs, path, line)
 	}()
 
+	ev.store.mu.Lock()
+	if fl.err == nil {
+		ev.store.modules[abs] = fl.mod
+	}
+	delete(ev.store.inflight, abs)
+	close(fl.done)
+	ev.store.mu.Unlock()
+	if fl.err != nil {
+		panic(fl.err)
+	}
+	return fl.mod
+}
+
+func (ev *Evaluator) loadModuleBody(res resolvedModule, abs, path string, line int) *Module {
 	data, rerr := readModuleSource(abs)
 	if rerr != nil {
 		errf(line, "引入不了「%s」：找不到这个文件", path)
@@ -1555,36 +1682,28 @@ func (ev *Evaluator) loadModule(path string, line int) *Module {
 		e.Line = line
 		panic(e)
 	}
-
-	// 保存/恢复当前模块的收集状态（嵌套模块各自独立）
-	oldExports, oldName := ev.curExports, ev.curModuleName
-	ev.curExports = nil
-	ev.curModuleName = ""
-	defer func() { ev.curExports, ev.curModuleName = oldExports, oldName }()
-
-	oldBase := ev.baseDir
-	ev.baseDir = filepath.Dir(abs)
-	defer func() { ev.baseDir = oldBase }()
-
 	prog := (&Parser{toks: lex(src)}).parseProgram()
 
 	// 模块独立环境：父节点是内置根环境，看不到引入者的全局变量
 	modEnv := NewEnv(ev.builtinEnv)
-	sig := ev.execBlock(prog, modEnv)
+	stack := append(append([]string{}, ev.loadingStack...), abs)
+	child := ev.childForDir(filepath.Dir(abs), modEnv, stack)
+	sig := child.execBlock(prog, modEnv)
 	if sig != nil {
 		errf(line, "被引入的模块「%s」里出现了不该出现在最外层的「返 / 跳出 / 跳过」", path)
 	}
 
-	modName := ev.curModuleName
+	modName := child.curModuleName
 	if modName == "" {
 		modName = res.PkgName
 	}
 
+	vars := modEnv.snapshotVars()
 	exports := map[string]Value{}
 	var order []string
-	if len(ev.curExports) > 0 {
-		for _, n := range ev.curExports {
-			v, ok := modEnv.vars[n]
+	if len(child.curExports) > 0 {
+		for _, n := range child.curExports {
+			v, ok := vars[n]
 			if !ok {
 				errf(line, "模块「%s」导出了未定义的名字「%s」", modName, n)
 			}
@@ -1593,7 +1712,7 @@ func (ev *Evaluator) loadModule(path string, line int) *Module {
 		}
 	} else {
 		// 没有显式导出：默认导出全部顶层名字（不含 _ 开头、不含内置函数）
-		for n, v := range modEnv.vars {
+		for n, v := range vars {
 			if strings.HasPrefix(n, "_") {
 				continue
 			}
@@ -1602,8 +1721,5 @@ func (ev *Evaluator) loadModule(path string, line int) *Module {
 		}
 		sort.Strings(order)
 	}
-
-	m := &Module{Name: modName, Path: abs, Exports: exports, Order: order}
-	ev.modules[abs] = m
-	return m
+	return &Module{Name: modName, Path: abs, Exports: exports, Order: order}
 }
