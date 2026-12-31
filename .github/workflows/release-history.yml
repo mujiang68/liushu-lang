@@ -1,10 +1,6 @@
 name: 补发六书历史 Releases（2.0–2.13）
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - '.github/workflows/release-history.yml'
   workflow_dispatch:
 
 permissions:
@@ -19,12 +15,6 @@ jobs:
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
-
-      - name: 整理公开文档措辞
-        continue-on-error: true
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: python3 工作区/历史发行/cleanup_public_wording.py
 
       - name: 补发 2.0–2.13 历史 Releases
         id: publish
