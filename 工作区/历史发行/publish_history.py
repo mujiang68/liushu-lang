@@ -13,7 +13,6 @@ import shutil
 import subprocess
 import sys
 import tempfile
-import urllib.request
 from pathlib import Path
 
 REPO = os.environ.get("GITHUB_REPOSITORY", "mujiang68/liushu-lang")
@@ -82,8 +81,15 @@ RELEASES = [
 ]
 
 
+def _safe(cmd):
+    out = " ".join(str(c) for c in cmd)
+    if TOKEN:
+        out = out.replace(TOKEN, "***")
+    return out
+
+
 def run(cmd, **kwargs):
-    print("+ ", " ".join(str(c) for c in cmd), flush=True)
+    print("+", _safe(cmd), flush=True)
     return subprocess.run(cmd, check=True, **kwargs)
 
 
@@ -93,9 +99,18 @@ def fetch(url: str, dest: Path):
     dest.parent.mkdir(parents=True, exist_ok=True)
     print(f"下载 {dest.name} ...", flush=True)
     tmp = dest.with_suffix(dest.suffix + ".part")
-    urllib.request.urlretrieve(url, tmp)
+    if tmp.exists():
+        tmp.unlink()
+    subprocess.run([
+        "curl", "-L", "--fail", "--silent", "--show-error",
+        "--retry", "3", "--retry-delay", "2", "--max-time", "600",
+        "-o", str(tmp), url,
+    ], check=True)
     tmp.replace(dest)
-    print(f"  {dest.name}: {dest.stat().st_size:,} 字节", flush=True)
+    # 校验 zip 完整性，避免 CDN 截断或错误页
+    subprocess.run(["unzip", "-tq", str(dest)], check=True,
+                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    print(f"  {dest.name}: {dest.stat().st_size:,} 字节（zip 校验通过）", flush=True)
 
 
 def tag_exists(tag: str) -> bool:
@@ -128,7 +143,8 @@ def make_archive_tag(tag: str, version: str, source_zip: Path):
         if not TOKEN:
             raise RuntimeError("缺少 GH_TOKEN")
         remote = f"https://x-access-token:{TOKEN}@github.com/{REPO}.git"
-        run(["git", "push", "-q", remote, f"HEAD:refs/tags/{tag}"], cwd=tdir)
+        subprocess.run(["git", "push", "-q", remote, f"HEAD:refs/tags/{tag}"],
+                       cwd=tdir, check=True)
 
 
 def ensure_release(tag, version, title, target, asset_paths):

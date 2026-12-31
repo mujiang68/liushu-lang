@@ -9,6 +9,7 @@ on:
 
 permissions:
   contents: write
+  issues: write
 
 jobs:
   publish-history:
@@ -20,6 +21,25 @@ jobs:
           fetch-depth: 0
 
       - name: 补发 2.0–2.13 历史 Releases
+        id: publish
+        continue-on-error: true
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: python3 工作区/历史发行/publish_history.py
+        run: |
+          set -o pipefail
+          python3 工作区/历史发行/publish_history.py 2>&1 | tee publish-history.log
+
+      - name: 失败时记录诊断 Issue
+        if: steps.publish.outcome == 'failure'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          {
+            echo "历史 Releases 补发工作流失败，下面是最后 120 行日志（脚本已对凭据做脱敏）。"
+            echo
+            echo '```text'
+            tail -n 120 publish-history.log
+            echo '```'
+          } > /tmp/history-failure.md
+          gh issue create --title "自动诊断：历史 Releases 补发失败 $(date -u +%Y-%m-%dT%H:%M:%SZ)" --body-file /tmp/history-failure.md || true
+          exit 1
