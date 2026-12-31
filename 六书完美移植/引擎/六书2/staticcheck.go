@@ -43,12 +43,14 @@ type staticVar struct {
 }
 
 type staticChecker struct {
-	funcs       map[string]*FuncDefStmt
-	classes     map[string]*ClassDefStmt
-	interfaces  map[string]*InterfaceDefStmt
-	enums       map[string]*EnumDefStmt
-	globalDecls map[string]*staticVar
-	fieldTypes  map[string]map[string]string // 类名 → 字段名 → 静态类型（由默认值推断）
+	funcs              map[string]*FuncDefStmt
+	classes            map[string]*ClassDefStmt
+	interfaces         map[string]*InterfaceDefStmt
+	enums              map[string]*EnumDefStmt
+	globalDecls        map[string]*staticVar
+	fieldTypes         map[string]map[string]string // 类名 → 字段名 → 静态类型（由默认值或显式标注推断）
+	explicitFieldTypes map[string]map[string]bool   // 类名 → 字段名 → 是否写了显式类型标注
+	typeParamScopes    []map[string]bool            // 当前泛型函数/泛型类作用域里的类型参数
 
 	envs        []map[string]*staticVar
 	returnStack []string
@@ -74,21 +76,28 @@ type staticChecker struct {
 
 func newStaticChecker(prog *Block) *staticChecker {
 	c := &staticChecker{
-		funcs:            map[string]*FuncDefStmt{},
-		classes:          map[string]*ClassDefStmt{},
-		interfaces:       map[string]*InterfaceDefStmt{},
-		enums:            map[string]*EnumDefStmt{},
-		globalDecls:      map[string]*staticVar{},
-		fieldTypes:       map[string]map[string]string{},
-		inferred:         map[*FuncDefStmt]string{},
-		funcReturns:      map[*FuncDefStmt]string{},
-		processedImports: map[*ImportStmt]bool{},
+		funcs:              map[string]*FuncDefStmt{},
+		classes:            map[string]*ClassDefStmt{},
+		interfaces:         map[string]*InterfaceDefStmt{},
+		enums:              map[string]*EnumDefStmt{},
+		globalDecls:        map[string]*staticVar{},
+		fieldTypes:         map[string]map[string]string{},
+		explicitFieldTypes: map[string]map[string]bool{},
+		inferred:           map[*FuncDefStmt]string{},
+		funcReturns:        map[*FuncDefStmt]string{},
+		processedImports:   map[*ImportStmt]bool{},
 	}
 	c.collectDefs(prog)
 	// 预收集字段默认值的静态类型，供 methods 与返回值推断使用。
 	for _, cls := range c.classes {
 		c.fieldTypes[cls.Name] = map[string]string{}
+		c.explicitFieldTypes[cls.Name] = map[string]bool{}
 		for _, f := range cls.Fields {
+			if f.Type != "" {
+				c.fieldTypes[cls.Name][f.Name] = scNormType(f.Type)
+				c.explicitFieldTypes[cls.Name][f.Name] = true
+				continue
+			}
 			if f.Default == nil {
 				continue
 			}
@@ -169,6 +178,206 @@ func (c *staticChecker) define(name string, v *staticVar) {
 	c.curEnv()[name] = v
 }
 
+// ---------- 2.17 泛型类型参数与替换 ----------
+
+func (c *staticChecker) isTypeParam(name string) bool {
+	for i := len(c.typeParamScopes) - 1; i >= 0; i-- {
+		if c.typeParamScopes[i][name] {
+			return true
+		}
+	}
+	return false
+}
+
+func (c *staticChecker) pushTypeParams(names []string) {
+	scope := map[string]bool{}
+	for _, n := range names {
+		scope[n] = true
+	}
+	c.typeParamScopes = append(c.typeParamScopes, scope)
+}
+
+func (c *staticChecker) popTypeParams() {
+	if len(c.typeParamScopes) > 0 {
+		c.typeParamScopes = c.typeParamScopes[:len(c.typeParamScopes)-1]
+	}
+}
+
+func scContainsParam(params []string, name string) bool {
+	for _, p := range params {
+		if p == name {
+			return true
+		}
+	}
+	return false
+}
+
+func scMergeParamLists(lists ...[]string) []string {
+	seen := map[string]bool{}
+	out := []string{}
+	for _, list := range lists {
+		for _, n := range list {
+			if !seen[n] {
+				seen[n] = true
+				out = append(out, n)
+			}
+		}
+	}
+	return out
+}
+
+// scSubstType 用绑定表替换类型表达式中的类型参数；mapUnbound=true 时把仍未绑定的
+// 本层类型参数替换成「任意」（调用点没有推断出来的参数按动态类型处理）。
+func scSubstType(t string, binds map[string]string, typeParams []string, mapUnbound bool) string {
+	t = strings.TrimSpace(t)
+	if t == "" {
+		return ""
+	}
+	lt, ok := parseLSType(t)
+	if !ok {
+		return t
+	}
+	var replace func(lsType) lsType
+	replace = func(x lsType) lsType {
+		if len(x.Args) == 0 {
+			if b, ok := binds[x.Name]; ok && strings.TrimSpace(b) != "" {
+				if bt, ok2 := parseLSType(b); ok2 {
+					return bt
+				}
+				return lsType{Name: b}
+			}
+			if mapUnbound && scContainsParam(typeParams, x.Name) {
+				return lsType{Name: "任意"}
+			}
+			return x
+		}
+		args := make([]lsType, len(x.Args))
+		for i, a := range x.Args {
+			args[i] = replace(a)
+		}
+		return lsType{Name: x.Name, Args: args}
+	}
+	return replace(lt).String()
+}
+
+func (c *staticChecker) substituteParams(params []Param, typeParams []string, binds map[string]string) []Param {
+	out := make([]Param, len(params))
+	for i, p := range params {
+		out[i] = p
+		if p.Type != "" {
+			out[i].Type = scSubstType(p.Type, binds, typeParams, true)
+		}
+	}
+	return out
+}
+
+// scUnifyTypePattern 把形参类型 pattern 与实参类型 actual 对齐，收集类型参数绑定。
+func (c *staticChecker) scUnifyTypePattern(display, pattern, actual string, tp map[string]bool, binds map[string]string, mapUnbound bool, line int) {
+	actual = scNormType(actual)
+	if actual == "" || actual == "任意" {
+		return
+	}
+	pat, ok := parseLSType(pattern)
+	if !ok {
+		return
+	}
+	act, aok := parseLSType(actual)
+	if len(pat.Args) == 0 && tp[pat.Name] {
+		if old, exists := binds[pat.Name]; exists && old != "" {
+			oldN := scNormType(old)
+			if oldN == actual || oldN == "任意" || actual == "任意" {
+				return
+			}
+			c.issue(line, "%s的类型参数「%s」推断不一致：「%s」与「%s」", display, pat.Name, scTypeDisplay(oldN), scTypeDisplay(actual))
+			binds[pat.Name] = "任意"
+			return
+		}
+		binds[pat.Name] = actual
+		return
+	}
+	if !aok {
+		return
+	}
+	if pat.Name == "可空" && len(pat.Args) == 1 {
+		if act.Name == "可空" && len(act.Args) == 1 {
+			c.scUnifyTypePattern(display, pat.Args[0].String(), act.Args[0].String(), tp, binds, mapUnbound, line)
+			return
+		}
+		if act.Name == "空" {
+			return
+		}
+		c.scUnifyTypePattern(display, pat.Args[0].String(), actual, tp, binds, mapUnbound, line)
+		return
+	}
+	if pat.Name == act.Name && len(pat.Args) > 0 && len(pat.Args) == len(act.Args) {
+		for i := range pat.Args {
+			c.scUnifyTypePattern(display, pat.Args[i].String(), act.Args[i].String(), tp, binds, mapUnbound, line)
+		}
+	}
+}
+
+// inferGenericBindings 根据实参表达式推断泛型函数/构造函数的类型实参。
+func (c *staticChecker) inferGenericBindings(display string, typeParams []string, params []Param, args []Expr, line int) map[string]string {
+	binds := map[string]string{}
+	if len(typeParams) == 0 {
+		return binds
+	}
+	tp := map[string]bool{}
+	for _, n := range typeParams {
+		tp[n] = true
+	}
+	for i, arg := range args {
+		if i >= len(params) || params[i].Type == "" {
+			continue
+		}
+		info := c.infer(arg)
+		c.scUnifyTypePattern(display, params[i].Type, info.Typ, tp, binds, true, line)
+	}
+	return binds
+}
+
+// classBaseInfo 解析类实例类型（含泛型实参）并给出类定义、类型实参和类型参数绑定表。
+func (c *staticChecker) classBaseInfo(t string) (*ClassDefStmt, []string, map[string]string, bool) {
+	lt, ok := parseLSType(t)
+	if !ok {
+		return nil, nil, nil, false
+	}
+	cls := c.classes[lt.Name]
+	if cls == nil {
+		return nil, nil, nil, false
+	}
+	args := make([]string, len(lt.Args))
+	for i, a := range lt.Args {
+		args[i] = a.String()
+	}
+	binds := map[string]string{}
+	for i, p := range cls.TypeParams {
+		if i < len(args) {
+			binds[p] = args[i]
+		} else {
+			binds[p] = "任意"
+		}
+	}
+	return cls, args, binds, true
+}
+
+func (c *staticChecker) classTypeString(cls *ClassDefStmt, typeArgs []string) string {
+	if cls == nil || len(cls.TypeParams) == 0 {
+		if cls != nil {
+			return cls.Name
+		}
+		return ""
+	}
+	if len(typeArgs) != len(cls.TypeParams) {
+		args := make([]string, len(cls.TypeParams))
+		for i := range args {
+			args[i] = "任意"
+		}
+		return cls.Name + "<" + strings.Join(args, ",") + ">"
+	}
+	return cls.Name + "<" + strings.Join(typeArgs, ",") + ">"
+}
+
 // ---------- 类型名与兼容性 ----------
 
 func scNormType(t string) string {
@@ -192,6 +401,9 @@ func (c *staticChecker) knownTypeName(t string) bool {
 }
 
 func (c *staticChecker) knownParsedType(lt lsType) bool {
+	if len(lt.Args) == 0 && c.isTypeParam(lt.Name) {
+		return true
+	}
 	switch lt.Name {
 	case "", "任意":
 		return len(lt.Args) == 0
@@ -208,13 +420,27 @@ func (c *staticChecker) knownParsedType(lt lsType) bool {
 		}
 		return len(lt.Args) == 2 && c.knownParsedType(lt.Args[0]) && c.knownParsedType(lt.Args[1])
 	}
+	if cls := c.classes[lt.Name]; cls != nil {
+		if len(lt.Args) == 0 {
+			return true // 裸泛型类名按「盒子<任意...>」使用
+		}
+		if len(lt.Args) != len(cls.TypeParams) {
+			return false
+		}
+		for _, a := range lt.Args {
+			if !c.knownParsedType(a) {
+				return false
+			}
+		}
+		return true
+	}
 	if len(lt.Args) != 0 {
 		return false
 	}
 	if scBuiltinTypes[lt.Name] {
 		return true
 	}
-	return c.classes[lt.Name] != nil || c.interfaces[lt.Name] != nil || c.enums[lt.Name] != nil
+	return c.interfaces[lt.Name] != nil || c.enums[lt.Name] != nil
 }
 
 func scIsNumeric(t string) bool {
@@ -453,6 +679,25 @@ func (c *staticChecker) assignable(dst, src string) bool {
 	if st.Name == "典" {
 		return false
 	}
+	// 2.17：用户泛型类（如 盒子<整数32>）；裸类名按任意实参接受，参数化类逐实参兼容。
+	if dt.Name == st.Name && c.classes[dt.Name] != nil {
+		cls := c.classes[dt.Name]
+		if len(cls.TypeParams) == 0 {
+			return len(dt.Args) == 0 && len(st.Args) == 0
+		}
+		if len(dt.Args) == 0 {
+			return true
+		}
+		if len(st.Args) == 0 || len(dt.Args) != len(st.Args) {
+			return false
+		}
+		for i := range dt.Args {
+			if !c.assignable(dt.Args[i].String(), st.Args[i].String()) {
+				return false
+			}
+		}
+		return true
+	}
 	// 其它类型不允许带参数（例如 可空<整数32><...>、数<文> 等）。
 	if len(dt.Args) != 0 || len(st.Args) != 0 {
 		return false
@@ -512,6 +757,23 @@ func (c *staticChecker) checkValue(expr Expr, expected string, line int, context
 	}
 	et, eok := parseLSType(expected)
 	if eok {
+		// 2.17：期望类型是泛型类且表达式省略了类型实参时，用期望类型补齐构造推断。
+		if len(et.Args) > 0 {
+			if cls := c.classes[et.Name]; cls != nil && len(cls.TypeParams) == len(et.Args) {
+				if ne, ok := expr.(*NewExpr); ok && ne.Class == et.Name && len(ne.TypeArgs) == 0 {
+					expArgs := make([]string, len(et.Args))
+					for i, a := range et.Args {
+						expArgs[i] = a.String()
+					}
+					info := c.inferNewExpr(ne, expArgs)
+					if c.assignable(expected, info.Typ) || scNormType(info.Typ) == expected {
+						return
+					}
+					c.issue(line, "%s要求是「%s」，得到的是「%s」", context, expected, scTypeDisplay(info.Typ))
+					return
+				}
+			}
+		}
 		// 可空<T>：空字面量直接通过；T 与 可空<U> 按兼容性判断；数值/容器常量再按内层 T 细查。
 		if et.Name == "可空" && len(et.Args) == 1 {
 			if lit, ok := expr.(*Literal); ok && lit.Val == nil {
@@ -809,9 +1071,28 @@ func (c *staticChecker) popEnv() {
 
 func (c *staticChecker) checkFunc(f *FuncDefStmt, className string) {
 	c.checked++
+	// 泛型作用域：类类型参数（方法可用）+ 函数自己的类型参数。
+	classParams := []string{}
+	if className != "" {
+		if cls := c.classes[className]; cls != nil {
+			classParams = cls.TypeParams
+		}
+	}
+	if len(classParams) > 0 {
+		c.pushTypeParams(classParams)
+		defer c.popTypeParams()
+	}
+	if len(f.TypeParams) > 0 {
+		c.pushTypeParams(f.TypeParams)
+		defer c.popTypeParams()
+	}
 	c.pushEnv()
 	if className != "" {
-		c.define("自我", &staticVar{Typ: className})
+		selfTyp := className
+		if cls := c.classes[className]; cls != nil && len(cls.TypeParams) > 0 {
+			selfTyp = c.classTypeString(cls, cls.TypeParams)
+		}
+		c.define("自我", &staticVar{Typ: selfTyp})
 	}
 	prevLoop := c.loopDepth
 	c.loopDepth = 0
@@ -864,9 +1145,14 @@ func (c *staticChecker) stmt(st Stmt) {
 	case *SetFieldStmt:
 		objInfo := c.infer(x.Obj)
 		c.infer(x.Val)
-		if cls := c.classByName(objInfo.Typ); cls != nil {
+		if cls, args, binds, ok := c.classBaseInfo(objInfo.Typ); ok {
 			if !c.classHasMember(cls.Name, x.Field) {
 				c.issue(x.Line, "类「%s」没有声明过属性或方法「%s」", cls.Name, x.Field)
+			} else if c.explicitFieldTypes[cls.Name] != nil && c.explicitFieldTypes[cls.Name][x.Field] {
+				raw := c.fieldTypeOf(cls.Name, x.Field)
+				exp := scSubstType(raw, binds, cls.TypeParams, false)
+				_ = args
+				c.checkValue(x.Val, exp, x.Line, fmt.Sprintf("类「%s」的属性「%s」", cls.Name, x.Field))
 			}
 		}
 	case *SayStmt:
@@ -1083,13 +1369,36 @@ func (c *staticChecker) stmtAssign(a *AssignStmt) {
 }
 
 func (c *staticChecker) checkClass(cls *ClassDefStmt) {
+	if len(cls.TypeParams) > 0 {
+		c.pushTypeParams(cls.TypeParams)
+		defer c.popTypeParams()
+	}
 	c.pushEnv()
-	c.define("自我", &staticVar{Typ: cls.Name})
+	defer c.popEnv()
+	selfTyp := cls.Name
+	if len(cls.TypeParams) > 0 {
+		selfTyp = c.classTypeString(cls, cls.TypeParams)
+	}
+	c.define("自我", &staticVar{Typ: selfTyp})
 	if c.fieldTypes[cls.Name] == nil {
 		c.fieldTypes[cls.Name] = map[string]string{}
 	}
+	if c.explicitFieldTypes[cls.Name] == nil {
+		c.explicitFieldTypes[cls.Name] = map[string]bool{}
+	}
 	for _, f := range cls.Fields {
-		if f.Default != nil {
+		if f.Type != "" {
+			c.annotations++
+			ft := scNormType(f.Type)
+			if !c.knownTypeName(ft) {
+				c.issue(f.Line, "类「%s」的属性「%s」使用了未知类型「%s」", cls.Name, f.Name, f.Type)
+			}
+			c.fieldTypes[cls.Name][f.Name] = ft
+			c.explicitFieldTypes[cls.Name][f.Name] = true
+			if f.Default != nil {
+				c.checkValue(f.Default, ft, f.Line, fmt.Sprintf("类「%s」的属性「%s」默认值", cls.Name, f.Name))
+			}
+		} else if f.Default != nil {
 			it := c.infer(f.Default)
 			if t := scNormType(it.Typ); t != "" && t != "任意" {
 				c.fieldTypes[cls.Name][f.Name] = t
@@ -1099,7 +1408,6 @@ func (c *staticChecker) checkClass(cls *ClassDefStmt) {
 	for _, m := range cls.Methods {
 		c.checkFunc(m, cls.Name)
 	}
-	c.popEnv()
 }
 
 // fieldTypeOf 查类（含父类）字段的静态类型；查不到返回「任意」。
@@ -1333,24 +1641,7 @@ func (c *staticChecker) infer(e Expr) staticInfo {
 	case *MemberExpr:
 		return c.inferMember(x)
 	case *NewExpr:
-		cls := c.classes[x.Class]
-		if cls == nil {
-			for _, a := range x.Args {
-				c.infer(a)
-			}
-			return staticInfo{Typ: "任意"}
-		}
-		if ctor := c.findMethod(x.Class, "构造"); ctor != nil {
-			c.checkCallArgs(x.Class, ctor.Params, x.Args, x.Line, fmt.Sprintf("新建「%s」的构造参数", x.Class))
-		} else {
-			if len(x.Args) > 0 {
-				c.issue(x.Line, "类「%s」没有定义「构造」，不能给 %d 个参数", x.Class, len(x.Args))
-			}
-			for _, a := range x.Args {
-				c.infer(a)
-			}
-		}
-		return staticInfo{Typ: x.Class}
+		return c.inferNewExpr(x, nil)
 	case *LambdaExpr:
 		c.checked++
 		c.pushEnv()
@@ -1485,6 +1776,14 @@ func (c *staticChecker) inferCall(x *CallExpr) staticInfo {
 	// 直接调用已知用户函数：检查参数数量与参数标注。
 	if v, ok := x.Fn.(*Var); ok {
 		if fn := c.funcs[v.Name]; fn != nil {
+			if len(fn.TypeParams) > 0 {
+				display := fmt.Sprintf("调用函数「%s」", fn.Name)
+				binds := c.inferGenericBindings(display, fn.TypeParams, fn.Params, x.Args, x.Line)
+				callParams := c.substituteParams(fn.Params, fn.TypeParams, binds)
+				c.checkCallArgs(fn.Name, callParams, x.Args, x.Line, display)
+				ret := scSubstType(c.funcReturnType(fn), binds, fn.TypeParams, true)
+				return staticInfo{Typ: ret}
+			}
 			c.checkCallArgs(fn.Name, fn.Params, x.Args, x.Line, fmt.Sprintf("调用函数「%s」", fn.Name))
 			return staticInfo{Typ: c.funcReturnType(fn)}
 		}
@@ -1512,10 +1811,39 @@ func (c *staticChecker) inferCall(x *CallExpr) staticInfo {
 			}
 			return staticInfo{Typ: "任意"}
 		}
-		if cls := c.classes[ot]; cls != nil {
+		lt, ltOK := parseLSType(ot)
+		var cls *ClassDefStmt
+		if ltOK {
+			cls = c.classes[lt.Name]
+		}
+		if cls != nil {
 			if meth := c.findMethod(cls.Name, m.Name); meth != nil {
-				c.checkCallArgs(cls.Name+"."+m.Name, meth.Params, x.Args, x.Line, fmt.Sprintf("调用方法「%s.%s」", cls.Name, m.Name))
-				return staticInfo{Typ: c.funcReturnType(meth)}
+				classBinds := map[string]string{}
+				for i, tp := range cls.TypeParams {
+					if i < len(lt.Args) {
+						classBinds[tp] = lt.Args[i].String()
+					} else {
+						classBinds[tp] = "任意"
+					}
+				}
+				preParams := c.substituteParams(meth.Params, cls.TypeParams, classBinds)
+				retRaw := c.funcReturnType(meth)
+				binds := map[string]string{}
+				for k, v := range classBinds {
+					binds[k] = v
+				}
+				allTP := cls.TypeParams
+				if len(meth.TypeParams) > 0 {
+					mb := c.inferGenericBindings(fmt.Sprintf("调用方法「%s.%s」", cls.Name, m.Name), meth.TypeParams, preParams, x.Args, x.Line)
+					for k, v := range mb {
+						binds[k] = v
+					}
+					allTP = scMergeParamLists(cls.TypeParams, meth.TypeParams)
+				}
+				callParams := c.substituteParams(meth.Params, allTP, binds)
+				c.checkCallArgs(cls.Name+"."+m.Name, callParams, x.Args, x.Line, fmt.Sprintf("调用方法「%s.%s」", cls.Name, m.Name))
+				ret := scSubstType(retRaw, binds, allTP, true)
+				return staticInfo{Typ: ret}
 			}
 			if c.classHasMember(cls.Name, m.Name) {
 				for _, a := range x.Args {
@@ -1550,6 +1878,102 @@ func (c *staticChecker) inferCall(x *CallExpr) staticInfo {
 	return staticInfo{Typ: "任意"}
 }
 
+// inferNewExpr 推断「新建 类(...)」的类型，支持 2.17 泛型类：
+//   - 显式类型实参：新建 盒子<整数32>(...)
+//   - 省略时从构造参数推断；赋值/传参场景还会从期望类型补齐（expectedArgs）。
+func (c *staticChecker) inferNewExpr(x *NewExpr, expectedArgs []string) staticInfo {
+	cls := c.classes[x.Class]
+	if cls == nil {
+		if len(x.TypeArgs) > 0 {
+			c.issue(x.Line, "类「%s」不存在，不能写类型实参", x.Class)
+		}
+		for _, a := range x.Args {
+			c.infer(a)
+		}
+		return staticInfo{Typ: "任意"}
+	}
+	if len(cls.TypeParams) == 0 {
+		if len(x.TypeArgs) > 0 {
+			c.issue(x.Line, "类「%s」不是泛型类，不能写类型实参", x.Class)
+		}
+		if ctor := c.findMethod(x.Class, "构造"); ctor != nil {
+			c.checkCallArgs(x.Class, ctor.Params, x.Args, x.Line, fmt.Sprintf("新建「%s」的构造参数", x.Class))
+		} else {
+			if len(x.Args) > 0 {
+				c.issue(x.Line, "类「%s」没有定义「构造」，不能给 %d 个参数", x.Class, len(x.Args))
+			}
+			for _, a := range x.Args {
+				c.infer(a)
+			}
+		}
+		return staticInfo{Typ: x.Class}
+	}
+
+	typeArgs := []string{}
+	if len(x.TypeArgs) > 0 {
+		if len(x.TypeArgs) != len(cls.TypeParams) {
+			c.issue(x.Line, "泛型类「%s」需要 %d 个类型实参，给了 %d 个", cls.Name, len(cls.TypeParams), len(x.TypeArgs))
+		}
+		for i, ta := range x.TypeArgs {
+			t := scNormType(ta)
+			if !c.knownTypeName(t) {
+				c.issue(x.Line, "泛型类「%s」的第 %d 个类型实参「%s」不是已知类型", cls.Name, i+1, ta)
+			}
+			if i < len(cls.TypeParams) {
+				typeArgs = append(typeArgs, t)
+			}
+		}
+		for len(typeArgs) < len(cls.TypeParams) {
+			typeArgs = append(typeArgs, "任意")
+		}
+	} else if len(expectedArgs) == len(cls.TypeParams) {
+		for _, ta := range expectedArgs {
+			typeArgs = append(typeArgs, scNormType(ta))
+		}
+	} else {
+		ctor := c.findMethod(cls.Name, "构造")
+		if ctor != nil {
+			binds := c.inferGenericBindings(fmt.Sprintf("新建「%s」", cls.Name), cls.TypeParams, ctor.Params, x.Args, x.Line)
+			for _, tp := range cls.TypeParams {
+				if b := binds[tp]; b != "" {
+					typeArgs = append(typeArgs, b)
+				} else {
+					typeArgs = append(typeArgs, "任意")
+				}
+			}
+		} else {
+			for range cls.TypeParams {
+				typeArgs = append(typeArgs, "任意")
+			}
+		}
+	}
+	binds := map[string]string{}
+	for i, tp := range cls.TypeParams {
+		binds[tp] = typeArgs[i]
+	}
+	if ctor := c.findMethod(cls.Name, "构造"); ctor != nil {
+		callParams := c.substituteParams(ctor.Params, cls.TypeParams, binds)
+		if len(ctor.TypeParams) > 0 {
+			// 构造函数自身也声明了类型参数：在类类型实参已代入的参数上继续推断。
+			pre := c.inferGenericBindings(fmt.Sprintf("新建「%s」的构造", cls.Name), ctor.TypeParams, callParams, x.Args, x.Line)
+			for k, v := range pre {
+				binds[k] = v
+			}
+			allTP := scMergeParamLists(cls.TypeParams, ctor.TypeParams)
+			callParams = c.substituteParams(ctor.Params, allTP, binds)
+		}
+		c.checkCallArgs(cls.Name, callParams, x.Args, x.Line, fmt.Sprintf("新建「%s」的构造参数", cls.Name))
+	} else {
+		if len(x.Args) > 0 {
+			c.issue(x.Line, "类「%s」没有定义「构造」，不能给 %d 个参数", x.Class, len(x.Args))
+		}
+		for _, a := range x.Args {
+			c.infer(a)
+		}
+	}
+	return staticInfo{Typ: c.classTypeString(cls, typeArgs)}
+}
+
 func (c *staticChecker) inferMember(x *MemberExpr) staticInfo {
 	if mi, handled := c.inferModuleMember(x); handled {
 		return mi
@@ -1572,12 +1996,14 @@ func (c *staticChecker) inferMember(x *MemberExpr) staticInfo {
 		c.issue(x.Line, "类型「%s」可能为空，不能直接访问成员「%s」", scTypeDisplay(ot), x.Name)
 		return staticInfo{Typ: "任意"}
 	}
-	if cls := c.classes[ot]; cls != nil {
+	if cls, _, binds, ok := c.classBaseInfo(ot); ok {
 		if c.classHasMember(cls.Name, x.Name) {
 			if c.findMethod(cls.Name, x.Name) != nil {
 				return staticInfo{Typ: "法"}
 			}
-			return staticInfo{Typ: c.fieldTypeOf(cls.Name, x.Name)}
+			ft := c.fieldTypeOf(cls.Name, x.Name)
+			ft = scSubstType(ft, binds, cls.TypeParams, true)
+			return staticInfo{Typ: ft}
 		}
 		c.issue(x.Line, "类「%s」没有成员「%s」", cls.Name, x.Name)
 		return staticInfo{Typ: "任意"}

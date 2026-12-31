@@ -123,3 +123,32 @@ func normTypeString(s string) string {
 	}
 	return s
 }
+
+// typeUsesAnyTypeParam 判断类型表达式里是否引用了给定类型参数名（2.17）。
+// 泛型函数/方法在运行时擦除类型参数：含类型参数的类型标注不能做具体运行时校验。
+func typeUsesAnyTypeParam(t string, params []string) bool {
+	if t == "" || len(params) == 0 {
+		return false
+	}
+	lt, ok := parseLSType(t)
+	if !ok {
+		return false
+	}
+	set := make(map[string]bool, len(params))
+	for _, p := range params {
+		set[p] = true
+	}
+	var walk func(lsType) bool
+	walk = func(x lsType) bool {
+		if len(x.Args) == 0 && set[x.Name] {
+			return true
+		}
+		for _, a := range x.Args {
+			if walk(a) {
+				return true
+			}
+		}
+		return false
+	}
+	return walk(lt)
+}

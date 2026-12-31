@@ -15,8 +15,8 @@ bash "$ROOT/工作区/2.15/run_matrix215.sh" || FAIL=1
 
 echo "== 2. 六书 2.16 版本与静态检查正例 =="
 VER="$("$BIN" --版本)"
-if [ "$VER" = "六书 2.16 ｜ 引擎 2.16.0 ｜ 比特格式 1" ]; then
-  echo "PASS  版本：$VER"
+if [[ "$VER" =~ ^六书\ 2\.([0-9]+)\ ｜\ 引擎\ 2\.[0-9]+\.0\ ｜\ 比特格式\ 1$ ]] && [ "${BASH_REMATCH[1]}" -ge 16 ]; then
+  echo "PASS  版本：$VER（2.16 或更新）"
 else
   echo "FAIL  版本不符：$VER"; FAIL=1
 fi

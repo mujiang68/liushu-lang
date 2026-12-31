@@ -112,7 +112,7 @@ func (g *nativeGen) genStmt(st Stmt, sc *nScope, ind string) string {
 		fmt.Fprintf(&sb, "%s\tif false { break %s }\n%s}\n", ind, label, ind)
 		return sb.String()
 	case *FuncDefStmt:
-		fn := g.funcLiteral(x.Name, x.Params, x.ReturnType, x.Body, nil, sc.envVar, false, false, "", sc.outer)
+		fn := g.funcLiteral(x.Name, x.Params, x.ReturnType, x.Body, nil, sc.envVar, false, false, "", sc.outer, x.TypeParams)
 		if sig := g.typedTopDef[x]; sig != nil {
 			g.typedVisible[x.Name] = sig
 			// 2.9：强类型纯数值函数被当值传递（例如交给「启动线程」、高阶函数）时，
@@ -120,7 +120,7 @@ func (g *nativeGen) genStmt(st Stmt, sc *nScope, ind string) string {
 			var wb strings.Builder
 			fmt.Fprintf(&wb, "%s{\n%s\tgenericFn%d := %s\n", ind, ind, x.Line, fn)
 			fmt.Fprintf(&wb, "%s\tfastFn%d := %s\n", ind, x.Line, sig.fnGo)
-			fmt.Fprintf(&wb, "%s\t%s.define(%q, &UserFunc{Name: %q, Params: %s, ReturnType: %q, Native: func(ev *Evaluator, self *Object, args []Value, line int) Value {\n", ind, sc.envVar, x.Name, x.Name, nParamsLiteral(x.Params), x.ReturnType)
+			fmt.Fprintf(&wb, "%s\t%s.define(%q, &UserFunc{Name: %q, TypeParams: %s, Params: %s, ReturnType: %q, Native: func(ev *Evaluator, self *Object, args []Value, line int) Value {\n", ind, sc.envVar, x.Name, x.Name, nTypeParamsLiteral(x.TypeParams), nParamsLiteral(x.Params), x.ReturnType)
 			fmt.Fprintf(&wb, "%s\t\tif len(args) == %d {\n", ind, len(sig.params))
 			for i := range sig.params {
 				fmt.Fprintf(&wb, "%s\t\t\tif x%d, ok := asNum(args[%d]); ok {\n", ind, i, i)
@@ -138,7 +138,7 @@ func (g *nativeGen) genStmt(st Stmt, sc *nScope, ind string) string {
 			fmt.Fprintf(&wb, "%s\t}})\n%s}\n", ind, ind)
 			return wb.String()
 		}
-		return fmt.Sprintf("%s%s.define(%q, &UserFunc{Name: %q, Params: %s, ReturnType: %q, Native: %s})\n", ind, sc.envVar, x.Name, x.Name, nParamsLiteral(x.Params), x.ReturnType, fn)
+		return fmt.Sprintf("%s%s.define(%q, &UserFunc{Name: %q, TypeParams: %s, Params: %s, ReturnType: %q, Native: %s})\n", ind, sc.envVar, x.Name, x.Name, nTypeParamsLiteral(x.TypeParams), nParamsLiteral(x.Params), x.ReturnType, fn)
 	case *ClassDefStmt:
 		if !sc.isTop {
 			nativeErr(x.Line, "原生编译暂不支持在函数内部定义类「%s」", x.Name)
@@ -342,6 +342,17 @@ func (g *nativeGen) genTry(x *TryStmt, sc *nScope, ind string) string {
 	return sb.String()
 }
 
+func nTypeParamsLiteral(params []string) string {
+	if len(params) == 0 {
+		return "nil"
+	}
+	parts := make([]string, len(params))
+	for i, p := range params {
+		parts[i] = fmt.Sprintf("%q", p)
+	}
+	return "[]string{" + strings.Join(parts, ", ") + "}"
+}
+
 func nParamsLiteral(params []Param) string {
 	var ps []string
 	for _, p := range params {
@@ -367,9 +378,9 @@ func (g *nativeGen) genClassDef(x *ClassDefStmt, sc *nScope, ind string) string 
 	var methods strings.Builder
 	for _, m := range x.Methods {
 		full := x.Name + "." + m.Name
-		fn := g.funcLiteral(full, m.Params, m.ReturnType, m.Body, nil, "env", true, x.Parent != "", "owner", sc.outer)
+		fn := g.funcLiteral(full, m.Params, m.ReturnType, m.Body, nil, "env", true, x.Parent != "", "owner", sc.outer, append(append([]string{}, x.TypeParams...), m.TypeParams...))
 		paramsLit := nParamsLiteral(m.Params)
-		fmt.Fprintf(&methods, "%s\t{Name: %q, Line: %d, Build: func(owner *Class) *UserFunc {\n%s\t\tfn := &UserFunc{Name: %q, Params: %s, ReturnType: %q, Native: %s}\n%s\t\tfn.Owner = owner\n%s\t\treturn fn\n%s\t}},\n", ind, m.Name, m.Line, ind, full, paramsLit, m.ReturnType, fn, ind, ind, ind)
+		fmt.Fprintf(&methods, "%s\t{Name: %q, Line: %d, Build: func(owner *Class) *UserFunc {\n%s\t\tfn := &UserFunc{Name: %q, TypeParams: %s, Params: %s, ReturnType: %q, Native: %s}\n%s\t\tfn.Owner = owner\n%s\t\treturn fn\n%s\t}},\n", ind, m.Name, m.Line, ind, full, nTypeParamsLiteral(append(append([]string{}, x.TypeParams...), m.TypeParams...)), paramsLit, m.ReturnType, fn, ind, ind, ind)
 	}
 	var impls []string
 	for _, in := range x.Implements {

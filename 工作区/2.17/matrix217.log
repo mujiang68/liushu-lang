@@ -1,0 +1,242 @@
+== 1. 2.1–2.16 全量回归 ==
+== 1. 2.1–2.15 全量回归 ==
+== 1. 2.1–2.14 全量回归 ==
+== 1. 2.1–2.13 全量回归 ==
+== 1. 2.1–2.12 全量回归 ==
+== 1. 2.1–2.11 全量回归 ==
+== 1. 2.1–2.10 全量回归 ==
+== 1. 2.1–2.9 全量回归 ==
+== 1. 旧版本 2.1–2.8 全量回归 ==
+== 六书 2.1–2.4 ==
+PASS  六书2.1_新特性测试 (--测试=0 解释器=0 原生=0 输出一致)
+PASS  六书2.1_原生综合测试 (--测试=0 解释器=0 原生=0 输出一致)
+PASS  六书2.2_匹配测试 (--测试=0 解释器=0 原生=0 输出一致)
+PASS  六书2.2_异常测试 (--测试=0 解释器=0 原生=0 输出一致)
+PASS  六书2.2_接口测试 (--测试=0 解释器=0 原生=0 输出一致)
+PASS  六书2.2_边界测试 (--测试=0 解释器=0 原生=0 输出一致)
+PASS  六书2.2_进阶边界测试 (--测试=0 解释器=0 原生=0 输出一致)
+PASS  六书2.2_默认值作用域测试 (--测试=0 解释器=0 原生=0 输出一致)
+PASS  六书2.3_常量与解构测试 (--测试=0 解释器=0 原生=0 输出一致)
+PASS  六书2.4_运算符重载测试 (--测试=0 解释器=0 原生=0 输出一致)
+PASS  六书2.4_运算符重载补充测试 (--测试=0 解释器=0 原生=0 输出一致)
+== 六书 2.5 ==
+PASS  六书2.5_模块系统测试 (--测试=0 解释器=0 原生=0 输出一致)
+PASS  六书2.5_扩展协议测试 (--测试=0 解释器=0 原生=0 输出一致)
+PASS  示例库/几何/测试 (--测试=0 解释器=0 原生=0 输出一致)
+PASS  示例库/统计/测试 (--测试=0 解释器=0 原生=0 输出一致)
+== 六书 2.6 ==
+PASS  六书2.6_英文关键字测试 (--测试=0 解释器=0 原生=0 输出一致)
+PASS  六书2.6_增强赋值测试 (--测试=0 解释器=0 原生=0 输出一致)
+PASS  六书2.6_推导式测试 (--测试=0 解释器=0 原生=0 输出一致)
+PASS  六书2.6_报错建议测试 (--测试=0 解释器=0 原生=0 输出一致)
+== 六书 2.7 ==
+PASS  六书2.7_性能优化语义测试 (--测试=0 解释器=0 原生=0 输出一致)
+== 六书 2.8 ==
+PASS  六书2.8_性能优化语义测试 (--测试=0 解释器=0 原生=0 输出一致)
+PASS  六书2.1_原生基准 (输出和值一致: 你好，原生六书！)
+ALL_PASS
+== 2. 六书 2.9 多线程测试 ==
+PASS  2.9 --测试 (测试完成：通过 1，失败 0，共 1 个文件。)
+PASS  2.9 解释器
+PASS  2.9 原生编译（与解释器输出逐字节一致）
+== 3. 并行加速演示（原生编译，2 线程） ==
+并发度 = 2
+校验和 = 360000003
+双线程加速倍数 = 1.88
+PASS  并行加速演示校验和正确
+== 4. Go 竞态检测与静态检查 ==
+PASS  go test -race 3 项并发单测
+PASS  go vet ./...
+ALL_PASS_29
+== 2. 六书 2.10 逻辑核扩展测试 ==
+PASS  2.10 --测试 (测试完成：通过 1，失败 0，共 1 个文件。)
+PASS  2.10 解释器
+PASS  2.10 原生编译（与解释器输出逐字节一致）
+== 3. Go 竞态检测与静态检查 ==
+PASS  go test -race 4 项并发单测（含 1024 线程）
+PASS  go vet ./...
+ALL_PASS_210
+== 2. 六书 2.11 跨平台原生测试 ==
+PASS  2.11 --测试 (测试完成：通过 1，失败 0，共 1 个文件。)
+PASS  2.11 解释器
+PASS  2.11 linux-x64 原生编译（与解释器输出逐字节一致）
+== 3. 六个目标产物格式与架构校验 ==
+PASS  linux-x64 产物校验：ELF 64-bit LSB executable, x86-64, version 1 (SYSV), statically linked, Go BuildID=ZQxmm8CkzGLQ8R4W-6oL/KAzlpfP-fsKc9Lk-K3dB/hqGqjV9ggIjuMX4NuGgJ/RWKZkjExlhRhYNkjXQ2a, with debug_info, not stripped
+PASS  linux-arm64 产物校验：ELF 64-bit LSB executable, ARM aarch64, version 1 (SYSV), statically linked, Go BuildID=iy3YVmIP6entb5-lM_jy/syxN37wFZ4j8OpyneNVw/XhluCGG8W1veuBejtnk2/8Xw-f4ScmRb1_EXDHXr-, with debug_info, not stripped
+PASS  windows-x64 产物校验：PE32+ executable (console) x86-64, for MS Windows
+PASS  windows-x64 构建信息 GOOS/GOARCH 正确
+PASS  windows-arm64 产物校验：PE32+ executable (console) Aarch64, for MS Windows
+PASS  darwin-x64 产物校验：Mach-O 64-bit x86_64 executable, flags:<|DYLDLINK|PIE>
+PASS  darwin-arm64 产物校验：Mach-O 64-bit arm64 executable, flags:<|DYLDLINK|PIE>
+== 4. Windows 默认输出后缀与 --目标=写法 ==
+PASS  windows-x64 未写输出路径时自动生成 .exe
+== 5. 非法目标 / 缺少目标名中文报错 ==
+PASS  未知目标返回 2 并给中文提示
+PASS  缺少目标名返回 2 并给中文提示
+== 6. Windows 版六书引擎交叉构建 ==
+PASS  Windows 引擎交叉构建 amd64：PE32+ executable (console) x86-64, for MS Windows
+PASS  Windows 引擎交叉构建 arm64：PE32+ executable (console) Aarch64, for MS Windows
+== 7. Go 单元测试（race）与 vet ==
+PASS  go test -race 6 项单测（含 2.11 目标解析与 1024 线程）
+PASS  go vet ./...
+ALL_PASS_211
+== 2. 六书 2.12 底层能力测试 ==
+PASS  2.12 --测试 (测试完成：通过 1，失败 0，共 1 个文件。)
+PASS  2.12 解释器
+PASS  2.12 linux-x64 原生编译（与解释器输出逐字节一致）
+== 3. 2.12 六目标产物格式与架构校验 ==
+PASS  linux-x64 产物校验：ELF 64-bit LSB executable, x86-64, version 1 (SYSV), statically linked, Go BuildID=Nfn6UK_9VkekxHohyepQ/EQwtckS6kEdQb9k_-48p/5bFbQCyEK18dAMZibd0U/plhbC0zShzQBEv1M4uay, with debug_info, not stripped
+PASS  linux-arm64 产物校验：ELF 64-bit LSB executable, ARM aarch64, version 1 (SYSV), statically linked, Go BuildID=Zxnk7hzrXdMEioL-SsNf/HoRC5Y3M18WaKRFiprF3/TdwkIhRZHAojbf7-92qi/QWflsXQEvry5mHdZY65-, with debug_info, not stripped
+PASS  windows-x64 产物校验：PE32+ executable (console) x86-64, for MS Windows
+PASS  windows-x64 构建信息 GOOS/GOARCH 正确
+PASS  windows-arm64 产物校验：PE32+ executable (console) Aarch64, for MS Windows
+PASS  darwin-x64 产物校验：Mach-O 64-bit x86_64 executable, flags:<|DYLDLINK|PIE>
+PASS  darwin-arm64 产物校验：Mach-O 64-bit arm64 executable, flags:<|DYLDLINK|PIE>
+== 4. Windows 版 2.12 引擎交叉构建 ==
+PASS  Windows 2.12 引擎交叉构建 amd64：PE32+ executable (console) x86-64, for MS Windows
+PASS  Windows 2.12 引擎交叉构建 arm64：PE32+ executable (console) Aarch64, for MS Windows
+== 5. Go 单元测试（race）与 vet ==
+PASS  go test -race 6 项单测
+PASS  go vet ./...
+ALL_PASS_212
+== 2. 六书 2.13 底层增强测试 ==
+PASS  2.13 --测试 (测试完成：通过 1，失败 0，共 1 个文件。)
+PASS  2.13 linux-x64 原生编译（与解释器输出逐字节一致）
+== 3. 2.13 六目标产物格式与架构校验 ==
+PASS  linux-x64 产物校验：ELF 64-bit LSB executable, x86-64, version 1 (SYSV), statically linked, Go BuildID=1L_2G8S3E8hzQo21chnR/Exn5M9S6jLMCkNA2u5pD/lZ69E09Ys617vZ2Dl7GG/JDfnrkJ6bRi0QDa1YUPH, with debug_info, not stripped
+PASS  linux-arm64 产物校验：ELF 64-bit LSB executable, ARM aarch64, version 1 (SYSV), statically linked, Go BuildID=H7eyT9YBGQ9rLG-pyCc7/NkF3xeXqVxrk2iUPcJEk/Pn6w6nQ9t04u9ydgoZa3/OuH4XKvYdIQRNwrlH_DD, with debug_info, not stripped
+PASS  windows-x64 产物校验：PE32+ executable (console) x86-64, for MS Windows
+PASS  windows-arm64 产物校验：PE32+ executable (console) Aarch64, for MS Windows
+PASS  darwin-x64 产物校验：Mach-O 64-bit x86_64 executable, flags:<|DYLDLINK|PIE>
+PASS  darwin-arm64 产物校验：Mach-O 64-bit arm64 executable, flags:<|DYLDLINK|PIE>
+== 4. Windows 版 2.13 引擎交叉构建 ==
+PASS  Windows 2.13 引擎交叉构建 amd64：PE32+ executable (console) x86-64, for MS Windows
+PASS  Windows 2.13 引擎交叉构建 arm64：PE32+ executable (console) Aarch64, for MS Windows
+== 5. Go 单元测试（race）与 vet ==
+PASS  go test -race 6 项单测
+PASS  go vet ./...
+ALL_PASS_213
+== 2. 六书 2.14 底层增强测试 ==
+PASS  2.14 --测试 (测试完成：通过 1，失败 0，共 1 个文件。)
+PASS  2.14 linux-x64 原生编译（与解释器输出逐字节一致）
+== 3. 2.14 六目标产物格式与架构校验 ==
+PASS  linux-x64 产物校验：ELF 64-bit LSB executable, x86-64, version 1 (SYSV), statically linked, Go BuildID=7iplt21lts7sb6o6khVf/dmkALoEz8JTCRTKm57zn/yqS9cKGKqQmlZZbnY_S_/qxPTSrTPbcFCJjaQ55n1, with debug_info, not stripped
+PASS  linux-arm64 产物校验：ELF 64-bit LSB executable, ARM aarch64, version 1 (SYSV), statically linked, Go BuildID=uIVE5_hUQjgkgFmXcjzf/myDRlKqFTktVwgZbdWHn/IRYIIeyf98Tk_8nLJZCd/tmevLWL_wxK3WSu4Azqg, with debug_info, not stripped
+PASS  windows-x64 产物校验：PE32+ executable (console) x86-64, for MS Windows
+PASS  windows-arm64 产物校验：PE32+ executable (console) Aarch64, for MS Windows
+PASS  darwin-x64 产物校验：Mach-O 64-bit x86_64 executable, flags:<|DYLDLINK|PIE>
+PASS  darwin-arm64 产物校验：Mach-O 64-bit arm64 executable, flags:<|DYLDLINK|PIE>
+== 4. Windows 版 2.14 引擎交叉构建 ==
+PASS  Windows 2.14 引擎交叉构建 amd64：PE32+ executable (console) x86-64, for MS Windows
+PASS  Windows 2.14 引擎交叉构建 arm64：PE32+ executable (console) Aarch64, for MS Windows
+== 5. Go 单元测试（race）与 vet ==
+PASS  go test -race 6 项单测
+PASS  go vet ./...
+ALL_PASS_214
+== 2. 六书 2.15 静态检查正例 ==
+PASS  2.15 --静态检查 (静态类型：推断 1 个函数返回类型，跨模块 0 个。)
+== 3. 六书 2.15 正例测试（--测试 / 解释器 / 原生） ==
+PASS  2.15 --测试 (测试完成：通过 1，失败 0，共 1 个文件。)
+PASS  2.15 linux-x64 原生编译（与解释器输出逐字节一致）
+== 4. 2.15 静态检查负例（15 个） ==
+PASS  负例 01_变量初始化类型.ls
+PASS  负例 02_变量赋值类型.ls
+PASS  负例 03_函数参数类型.ls
+PASS  负例 04_返回值类型.ls
+PASS  负例 05_固定宽度常量越界.ls
+PASS  负例 06_固定宽度窄化.ls
+PASS  负例 07_常量重赋值.ls
+PASS  负例 08_类继承不兼容.ls
+PASS  负例 09_未知类型.ls
+PASS  负例 10_构造参数类型.ls
+PASS  负例 11_接口方法错误.ls
+PASS  负例 12_枚举类型.ls
+PASS  负例 13_加号类型.ls
+PASS  负例 14_缺少返回值.ls
+PASS  负例 15_方法不存在.ls
+== 5. 2.15 六目标产物格式与架构校验 ==
+PASS  linux-x64 产物校验：ELF 64-bit LSB executable, x86-64, version 1 (SYSV), statically linked, Go BuildID=2VyHzE-XRI4LmAHzXpvo/S5MVcXCCn0gHB_DZn-UN/NdxCeJ8kv00cQyRFhJWo/fMNNTfabGuDl21FaRqvr, with debug_info, not stripped
+PASS  linux-arm64 产物校验：ELF 64-bit LSB executable, ARM aarch64, version 1 (SYSV), statically linked, Go BuildID=z2BNeonxdVBg7nM2yXO_/ARlrdyjrd2xzvTSbRy5A/NK2Y6rwj6FHDSNYzzr8l/HDJE8_Aq9NW2xvw3uFI_, with debug_info, not stripped
+PASS  windows-x64 产物校验：PE32+ executable (console) x86-64, for MS Windows
+PASS  windows-arm64 产物校验：PE32+ executable (console) Aarch64, for MS Windows
+PASS  darwin-x64 产物校验：Mach-O 64-bit x86_64 executable, flags:<|DYLDLINK|PIE>
+PASS  darwin-arm64 产物校验：Mach-O 64-bit arm64 executable, flags:<|DYLDLINK|PIE>
+== 6. Windows 版 2.15 引擎交叉构建 ==
+PASS  Windows 2.15 引擎交叉构建 amd64：PE32+ executable (console) x86-64, for MS Windows
+PASS  Windows 2.15 引擎交叉构建 arm64：PE32+ executable (console) Aarch64, for MS Windows
+== 7. Go 单元测试（含 2.15 静态检查/固定宽度 + race）与 vet ==
+PASS  go test -race（静态检查/固定宽度 + 原有并发/目标单测）
+PASS  go vet ./...
+ALL_PASS_215
+== 2. 六书 2.16 版本与静态检查正例 ==
+PASS  版本：六书 2.17 ｜ 引擎 2.17.0 ｜ 比特格式 1（2.16 或更新）
+PASS  2.16 --静态检查 (静态检查：通过（函数 17 个，类型标注 43 处）。 静态类型：推断 8 个函数返回类型，跨模块 1 个。 )
+== 3. 六书 2.16 正例测试（--测试 / 解释器 / 原生） ==
+PASS  2.16 --测试 (测试完成：通过 1，失败 0，共 1 个文件。)
+PASS  2.16 linux-x64 原生编译（与解释器输出逐字节一致，模块已内嵌）
+== 4. 2.16 静态检查负例（15 个） ==
+PASS  负例 01_泛型列表元素.ls
+PASS  负例 02_泛型字典值.ls
+PASS  负例 03_可空赋非空.ls
+PASS  负例 04_可空算术.ls
+PASS  负例 05_可空下标.ls
+PASS  负例 06_返回值推断不符.ls
+PASS  负例 07_推断返回值可空.ls
+PASS  负例 08_跨模块参数.ls
+PASS  负例 09_跨模块未公开.ls
+PASS  负例 10_选择性引入缺失.ls
+PASS  负例 11_非空默认值类型.ls
+PASS  负例 12_嵌套泛型元素.ls
+PASS  负例 13_内置参数类型.ls
+PASS  负例 14_可空成员.ls
+PASS  负例 15_泛型参数个数.ls
+== 5. 2.16 六目标产物格式与架构校验 ==
+PASS  linux-x64 产物校验：ELF 64-bit LSB executable, x86-64, version 1 (SYSV), statically linked, Go BuildID=JfzDmjUsCdAkKje32yi1/mBQPQcT9SJodKxkQz04J/UBkSl8I973gloF4_B7uo/c38A5HZe1fU-hzXL2uGg, with debug_info, not stripped
+PASS  linux-arm64 产物校验：ELF 64-bit LSB executable, ARM aarch64, version 1 (SYSV), statically linked, Go BuildID=hSVlSfbBUnsfxacRNUt0/Ba7HrN0PGvHdgB3ReQlO/G-wRcuH9kVQ1_5I0gt2s/y9btypGYiW-Ff2RMoLmU, with debug_info, not stripped
+PASS  windows-x64 产物校验：PE32+ executable (console) x86-64, for MS Windows
+PASS  windows-arm64 产物校验：PE32+ executable (console) Aarch64, for MS Windows
+PASS  darwin-x64 产物校验：Mach-O 64-bit x86_64 executable, flags:<|DYLDLINK|PIE>
+PASS  darwin-arm64 产物校验：Mach-O 64-bit arm64 executable, flags:<|DYLDLINK|PIE>
+== 6. Windows 版 2.16 引擎交叉构建 ==
+PASS  Windows 2.16 引擎交叉构建 amd64：PE32+ executable (console) x86-64, for MS Windows
+PASS  Windows 2.16 引擎交叉构建 arm64：PE32+ executable (console) Aarch64, for MS Windows
+== 7. Go 单元测试（含 2.16 泛型/可空/推断 + race）与 vet ==
+PASS  go test -race（2.16 泛型/可空/推断 + 原有并发/目标单测）
+PASS  go vet ./...
+ALL_PASS_216
+== 2. 六书 2.17 版本与静态检查正例 ==
+PASS  版本：六书 2.17 ｜ 引擎 2.17.0 ｜ 比特格式 1（2.17 或更新）
+PASS  2.17 --静态检查 (静态检查：通过（函数 9 个，类型标注 34 处）。 静态类型：推断 4 个函数返回类型，跨模块 1 个。 )
+== 3. 六书 2.17 正例测试（--测试 / 解释器 / 原生） ==
+PASS  2.17 --测试 (测试完成：通过 1，失败 0，共 1 个文件。)
+PASS  2.17 linux-x64 原生编译（与解释器输出逐字节一致，模块已内嵌）
+== 4. 2.17 静态检查负例（15 个） ==
+PASS  负例 01_类型参数冲突.ls
+PASS  负例 02_泛型返回不符.ls
+PASS  负例 03_泛型构造参数.ls
+PASS  负例 04_泛型方法参数.ls
+PASS  负例 05_泛型字段赋值.ls
+PASS  负例 06_泛型类型实参个数.ls
+PASS  负例 07_未知类型参数.ls
+PASS  负例 08_非泛型类写实参.ls
+PASS  负例 09_新建类型实参个数.ls
+PASS  负例 10_新建未知实参类型.ls
+PASS  负例 11_泛型函数参数.ls
+PASS  负例 12_模块泛型参数.ls
+PASS  负例 13_模块推断返回值.ls
+PASS  负例 14_泛型类期望冲突.ls
+PASS  负例 15_泛型方法参数冲突.ls
+== 5. 2.17 六目标产物格式与架构校验 ==
+PASS  linux-x64 产物校验：ELF 64-bit LSB executable, x86-64, version 1 (SYSV), statically linked, Go BuildID=lqz8CjNPbVbKkyL4TU2b/0Ud3Wa6YtEPIQy8NbTKP/ItCCPK7RfL8PNZi9oNg5/p8H4zDvNvR2_8IDOphk6, with debug_info, not stripped
+PASS  linux-arm64 产物校验：ELF 64-bit LSB executable, ARM aarch64, version 1 (SYSV), statically linked, Go BuildID=OlZekd87iqf2GDFOvdaM/snVqxN4FFGy06rdyVrlz/nUAeutMmhbjobxIEgOpJ/-gElIpiXcIjrCT3CDX2V, with debug_info, not stripped
+PASS  windows-x64 产物校验：PE32+ executable (console) x86-64, for MS Windows
+PASS  windows-arm64 产物校验：PE32+ executable (console) Aarch64, for MS Windows
+PASS  darwin-x64 产物校验：Mach-O 64-bit x86_64 executable, flags:<|DYLDLINK|PIE>
+PASS  darwin-arm64 产物校验：Mach-O 64-bit arm64 executable, flags:<|DYLDLINK|PIE>
+== 6. Windows 版 2.17 引擎交叉构建 ==
+PASS  Windows 2.17 引擎交叉构建 amd64：PE32+ executable (console) x86-64, for MS Windows
+PASS  Windows 2.17 引擎交叉构建 arm64：PE32+ executable (console) Aarch64, for MS Windows
+== 7. Go 单元测试（含 2.17 泛型 + race）与 vet ==
+PASS  go test -race（2.17 泛型 + 2.16/2.15 静态检查 + 原有并发/目标单测）
+PASS  go vet ./...
+ALL_PASS_217

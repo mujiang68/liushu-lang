@@ -1,0 +1,87 @@
+六书 2.17 验证日志
+==================
+
+日期：2026-12-31
+语言版本：2.17
+引擎版本：2.17.0
+比特格式：1
+主题：静态类型系统第三阶段（用户自定义泛型函数 / 泛型类）
+
+一、环境与构建
+--------------
+- Linux x64 开发环境，Go 工具链：/opt/go/bin/go
+- 引擎源码：六书完美移植/引擎/六书2
+- 本地 Linux 引擎重建：/opt/go/bin/go build -o bin/六书_linux .
+- `六书_linux --版本` 输出：六书 2.17 ｜ 引擎 2.17.0 ｜ 比特格式 1
+
+二、2.17 正例验证
+------------------
+- 文件：六书文档/六书2.17_泛型测试.ls（配套模块：六书文档/六书2.17_模块_泛型工具.ls）
+- `--静态检查`：通过（函数 9 个，类型标注 34 处）。
+  静态类型：推断 4 个函数返回类型，跨模块 1 个。
+- `--测试`：通过 1，失败 0，共 1 个文件。
+- 解释器运行：通过；末行输出：2.17 泛型测试通过
+- Linux x64 `--原生编译`：生成原生二进制并运行通过；与解释器输出逐字节一致（在临时目录运行，模块已内嵌）。
+- 额外手工验证：
+  - `法 f<T>(x: T) -> T： 说 1` 调用时：解释器输出 `六书错误：「f」声明返回「T」，但函数跑完了没有返回值`（泛型缺失返回值检查保留）。
+  - 泛型类跨模块选择性引入（`自 "盒模块.ls" 引入 盒`）静态检查与解释器运行通过。
+
+三、2.17 静态检查负例（15 个）
+------------------------------
+目录：工作区/2.17/static_cases/（expected.tsv + 泛型工具模块.ls）
+结果：15/15 全部非零退出并命中预期关键字：
+01_类型参数冲突.ls            类型参数「T」推断不一致
+02_泛型返回不符.ls            返回值要求是「T」
+03_泛型构造参数.ls            构造参数第 1 个参数「值」要求是「整数32」
+04_泛型方法参数.ls            调用方法「盒子.设值」第 1 个参数「新值」要求是「整数32」
+05_泛型字段赋值.ls            类「盒子」的属性「值」要求是「整数32」
+06_泛型类型实参个数.ls        不是已知类型
+07_未知类型参数.ls            使用了未知类型「T」
+08_非泛型类写实参.ls          不是泛型类
+09_新建类型实参个数.ls        泛型类「盒子」需要 1 个类型实参，给了 2 个
+10_新建未知实参类型.ls        第 1 个类型实参「不存在」不是已知类型
+11_泛型函数参数.ls            调用函数「取首」第 1 个参数「列表」要求是「列<任意>」
+12_模块泛型参数.ls            调用模块「泛型工具」的函数「模块取首」第 1 个参数「列表」要求是「列<任意>」
+13_模块推断返回值.ls          变量「文」初始化要求是「文」，得到的是「数」
+14_泛型类期望冲突.ls          要求是「盒子<整数32>」，得到的是「盒子<文>」
+15_泛型方法参数冲突.ls        调用方法「工具盒.合并」的类型参数「U」推断不一致
+
+四、六目标原生编译产物校验
+--------------------------
+使用 2.17 正例（含模块引入与泛型类）分别编译六个目标并运行 file 校验：
+- linux-x64：ELF 64-bit LSB executable, x86-64
+- linux-arm64：ELF 64-bit LSB executable, ARM aarch64
+- windows-x64：PE32+ executable (console) x86-64
+- windows-arm64：PE32+ executable (console) AArch64
+- darwin-x64：Mach-O 64-bit x86_64 executable
+- darwin-arm64：Mach-O 64-bit arm64 executable
+
+五、Windows 引擎交叉构建
+------------------------
+- GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build：PE32+ executable (console) x86-64
+- GOOS=windows GOARCH=arm64 CGO_ENABLED=0 go build：PE32+ executable (console) AArch64
+
+六、Go 单元测试与静态检查
+--------------------------
+- `go test -race -run 'TestStaticChecker|TestFixedWidth|TestTypeExpression|TestGenericNullable|TestNonNull|TestGenericAST|TestGenericType|TestTypeUses|TestResolveNativeTargets|TestParseNativeCompileArgs|TestConcurrencyRuntimeUnderRace|TestConcurrentModuleLoadUnderRace|TestUnjoinedThreadErrorPropagatesAtExit|TestLogicalCoreScaleRuntime' -count=1 .`：通过
+- `go vet ./...`：通过（无输出）
+- 新增单测覆盖：2.17 泛型函数/泛型类正例与 8 类负例、泛型 AST 解析（类型参数/字段类型/新建类型实参）、类型替换、类型参数使用判断（含嵌套与避免子串误判）。
+
+七、全量回归
+------------
+命令：bash 工作区/2.17/run_matrix217.sh > 工作区/2.17/matrix217.log 2>&1
+结果：退出码 0；matrix217.log 共 242 行，0 个 FAIL；最终输出：ALL_PASS_217
+包含：
+- 2.1–2.16 全量回归（嵌套输出 ALL_PASS_215、ALL_PASS_216；旧 2.16 脚本版本断言已改为接受 2.16 及更新）
+- 2.17 版本检查与静态检查正例
+- 2.17 `--测试` / 解释器 / Linux x64 原生编译逐字节一致
+- 2.17 15 个静态检查负例全部通过
+- 2.17 六目标产物格式与架构校验
+- Windows 2.17 引擎 x64/ARM64 交叉构建校验
+- Go `-race` 单测与 `go vet`
+
+八、诚实边界
+------------
+- 仅在本机 Linux 环境执行与验证；未触碰 X99，未在真实 Windows 11 上运行 2.17 新测试/新引擎。
+- Windows x64/ARM64 版 2.17 引擎与发布包为 Linux 交叉构建，只完成 PE32+ 格式/架构/构建信息校验。
+- 无类型约束（bounds）、函数调用点无显式类型实参语法（靠实参推断）、无泛型接口/泛型父类继承、无单态化；类型参数运行时擦除；无所有权/借用/无 GC、通用 C ABI 或自研机器码后端。

@@ -517,6 +517,10 @@ func (p *Parser) parseFunc() Stmt {
 		p.errHere("「法」后面要跟函数名，比如「法 加(甲, 乙)：」")
 	}
 	name := p.advance().Str
+	typeParams := []string{}
+	if p.isOp("<") {
+		typeParams = p.parseTypeParams()
+	}
 	p.expectOp("(", "函数名后面要跟「(参数)」")
 	params := p.parseParams()
 	p.expectOp(")", "参数列表少了右括号「)」")
@@ -526,7 +530,48 @@ func (p *Parser) parseFunc() Stmt {
 		retType = p.parseTypeName()
 	}
 	body := p.parseBlock()
-	return &FuncDefStmt{Name: name, Params: params, ReturnType: retType, Body: body, Line: line}
+	return &FuncDefStmt{Name: name, TypeParams: typeParams, Params: params, ReturnType: retType, Body: body, Line: line}
+}
+
+// parseTypeParams 解析声明里的类型参数列表，如 <T>、<T, U>（2.17）。
+func (p *Parser) parseTypeParams() []string {
+	p.expectOp("<", "类型参数列表要用「<...>」")
+	out := []string{}
+	seen := map[string]bool{}
+	for {
+		if !p.isType(tIdent) {
+			p.errHere("「<」后面要跟类型参数名，比如「<T>」或「<T, U>」")
+		}
+		tok := p.advance()
+		if seen[tok.Str] {
+			p.errHere("类型参数「" + tok.Str + "」重复声明了")
+		}
+		seen[tok.Str] = true
+		out = append(out, tok.Str)
+		if p.isOp(",") {
+			p.advance()
+			continue
+		}
+		break
+	}
+	p.expectTypeClose()
+	return out
+}
+
+// parseTypeArgs 解析类型实参列表，如 <整数32>、<T, 文>（2.17）。
+func (p *Parser) parseTypeArgs() []string {
+	p.expectOp("<", "类型实参列表要用「<...>」")
+	out := []string{}
+	for {
+		out = append(out, p.parseTypeName())
+		if p.isOp(",") {
+			p.advance()
+			continue
+		}
+		break
+	}
+	p.expectTypeClose()
+	return out
 }
 
 func (p *Parser) parseTypeName() string {
@@ -582,6 +627,10 @@ func (p *Parser) parseClass() Stmt {
 		p.errHere("「类」后面要跟类名，比如「类 玩家：」")
 	}
 	name := p.advance().Str
+	typeParams := []string{}
+	if p.isOp("<") {
+		typeParams = p.parseTypeParams()
+	}
 	parent := ""
 	implements := []string{}
 	for {
@@ -623,7 +672,7 @@ func (p *Parser) parseClass() Stmt {
 		p.errHere("类里面的属性和方法要缩进 4 个空格")
 	}
 	p.advance()
-	cls := &ClassDefStmt{Name: name, Parent: parent, Implements: implements, Line: line}
+	cls := &ClassDefStmt{Name: name, TypeParams: typeParams, Parent: parent, Implements: implements, Line: line}
 	for {
 		p.skipNewlines()
 		if p.isType(tDedent) {
@@ -642,13 +691,18 @@ func (p *Parser) parseClass() Stmt {
 				p.errHere("「属性」后面要跟字段名，比如「属性 生命 为 100」")
 			}
 			fname := p.advance().Str
+			ftype := ""
+			if p.isOp(":") {
+				p.advance()
+				ftype = p.parseTypeName()
+			}
 			var def Expr
 			if p.isKW("为") || p.isOp("=") {
 				p.advance()
 				def = p.parseExpr()
 			}
 			p.checkStmtEnd()
-			cls.Fields = append(cls.Fields, ClassField{Name: fname, Default: def, Line: fl})
+			cls.Fields = append(cls.Fields, ClassField{Name: fname, Type: ftype, Default: def, Line: fl})
 		} else if p.isKW("法") {
 			fd, ok := p.parseFunc().(*FuncDefStmt)
 			if !ok {
@@ -1061,6 +1115,10 @@ func (p *Parser) parsePrimary() Expr {
 				p.errHere("「新建」后面要跟类名，比如「新建 玩家(100)」")
 			}
 			cls := p.advance().Str
+			typeArgs := []string{}
+			if p.isOp("<") {
+				typeArgs = p.parseTypeArgs()
+			}
 			p.expectOp("(", "类名后面要跟「(构造参数)」")
 			args := []Expr{}
 			if !p.isOp(")") {
@@ -1074,7 +1132,7 @@ func (p *Parser) parsePrimary() Expr {
 				}
 			}
 			p.expectOp(")", "构造参数少了右括号「)」")
-			return &NewExpr{Class: cls, Args: args, Line: t.Line}
+			return &NewExpr{Class: cls, TypeArgs: typeArgs, Args: args, Line: t.Line}
 		}
 	case tIdent:
 		p.advance()

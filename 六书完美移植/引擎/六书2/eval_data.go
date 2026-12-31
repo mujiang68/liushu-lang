@@ -188,6 +188,7 @@ func isHashable(v Value) bool {
 
 type UserFunc struct {
 	Name       string
+	TypeParams []string // 2.17：泛型类型参数（运行时擦除，仅用于跳过含类型参数的运行时标注校验）
 	Params     []Param
 	ReturnType string
 	Body       *Block

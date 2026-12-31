@@ -192,7 +192,7 @@ func (g *nativeGen) expr(e Expr, sc *nScope) string {
 		}
 		return fmt.Sprintf("nNew(ev, %s, %q, []Value{%s}, %d)", sc.envVar, x.Class, strings.Join(args, ", "), x.Line)
 	case *LambdaExpr:
-		fn := g.funcLiteral("匿名函数", x.Params, x.ReturnType, nil, x.Body, sc.envVar, false, false, "", sc.outer)
+		fn := g.funcLiteral("匿名函数", x.Params, x.ReturnType, nil, x.Body, sc.envVar, false, false, "", sc.outer, nil)
 		return fmt.Sprintf("func() Value { return &UserFunc{Name: \"匿名函数\", Native: %s} }()", fn)
 	}
 	nativeErr(0, "原生编译：不认识的表达式 %T", e)

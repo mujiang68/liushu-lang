@@ -413,8 +413,18 @@ func (c *staticChecker) inferModuleCall(m *MemberExpr, args []Expr, line int) (s
 		return staticInfo{Typ: "任意"}, true
 	}
 	if sym.Kind == "func" && sym.Func != nil {
-		c.checkCallArgs(staticModuleDisplayName(mod)+"."+m.Name, sym.Func.Params, args, line,
-			fmt.Sprintf("调用模块「%s」的函数「%s」", staticModuleDisplayName(mod), m.Name))
+		display := fmt.Sprintf("调用模块「%s」的函数「%s」", staticModuleDisplayName(mod), m.Name)
+		if len(sym.Func.TypeParams) > 0 {
+			binds := c.inferGenericBindings(display, sym.Func.TypeParams, sym.Func.Params, args, line)
+			callParams := c.substituteParams(sym.Func.Params, sym.Func.TypeParams, binds)
+			c.checkCallArgs(staticModuleDisplayName(mod)+"."+m.Name, callParams, args, line, display)
+			ret := scSubstType(sym.Ret, binds, sym.Func.TypeParams, true)
+			if ret == "" {
+				ret = "任意"
+			}
+			return staticInfo{Typ: ret}, true
+		}
+		c.checkCallArgs(staticModuleDisplayName(mod)+"."+m.Name, sym.Func.Params, args, line, display)
 		ret := scNormType(sym.Ret)
 		if ret == "" {
 			ret = "任意"

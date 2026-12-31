@@ -6,7 +6,7 @@ import (
 	"strings"
 )
 
-func (g *nativeGen) funcLiteral(name string, params []Param, retType string, body *Block, bodyExpr Expr, closureExpr string, isMethod bool, hasSuper bool, ownerExpr string, outerNames map[string]bool) string {
+func (g *nativeGen) funcLiteral(name string, params []Param, retType string, body *Block, bodyExpr Expr, closureExpr string, isMethod bool, hasSuper bool, ownerExpr string, outerNames map[string]bool, typeParams []string) string {
 	extras := []string{}
 	if isMethod {
 		extras = append(extras, "自我")
@@ -19,7 +19,11 @@ func (g *nativeGen) funcLiteral(name string, params []Param, retType string, bod
 	num := g.computeNumeric(pure, params, body, extras, bodyExpr)
 	// 嵌套函数/匿名函数能看到：外层名字 + 本层自己绑定的名字
 	childOuter := unionNames(outerNames, localNames)
-	sc := &nScope{pure: pure, envVar: "local", fnName: name, retType: retType, isMethod: isMethod, hasSuper: hasSuper, localNames: localNames, outer: childOuter, num: num}
+	checkRetType := retType
+	if typeUsesAnyTypeParam(checkRetType, typeParams) {
+		checkRetType = ""
+	}
+	sc := &nScope{pure: pure, envVar: "local", fnName: name, retType: checkRetType, isMethod: isMethod, hasSuper: hasSuper, localNames: localNames, outer: childOuter, num: num}
 
 	var pb strings.Builder
 	// 纯局部变量声明
@@ -74,7 +78,7 @@ func (g *nativeGen) funcLiteral(name string, params []Param, retType string, bod
 		} else {
 			fmt.Fprintf(&pb, "if len(args) > %d {\n\t%s = args[%d]\n} else {\n\t%s = %s\n}\n", i, av, i, av, g.expr(p.Default, sc))
 		}
-		if p.Type != "" {
+		if p.Type != "" && !typeUsesAnyTypeParam(p.Type, typeParams) {
 			fmt.Fprintf(&pb, "if !ev.matchesType(%s, %q) { errf(line, \"「%s」的参数「%s」要求是「%s」，得到的是「%%s」\", valueTypeName(%s)) }\n", av, p.Type, name, p.Name, p.Type, av)
 		}
 		if v, ok := pure[p.Name]; ok {
@@ -88,7 +92,7 @@ func (g *nativeGen) funcLiteral(name string, params []Param, retType string, bod
 		}
 	}
 	if bodyExpr != nil {
-		fmt.Fprintf(&pb, "return nRet(ev, %s, %q, %q, line)\n", g.expr(bodyExpr, sc), retType, name)
+		fmt.Fprintf(&pb, "return nRet(ev, %s, %q, %q, line)\n", g.expr(bodyExpr, sc), checkRetType, name)
 	} else {
 		pb.WriteString(g.genStmts(body.Stmts, sc, ""))
 		if retType != "" && retType != "空" && retType != "任意" {

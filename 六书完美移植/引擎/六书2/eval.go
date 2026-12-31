@@ -521,7 +521,7 @@ func (ev *Evaluator) execStmt(s Stmt, env *Env) *signal {
 		return nil
 
 	case *FuncDefStmt:
-		env.define(st.Name, &UserFunc{Name: st.Name, Params: st.Params, ReturnType: st.ReturnType, Body: st.Body, Closure: env})
+		env.define(st.Name, &UserFunc{Name: st.Name, TypeParams: append([]string{}, st.TypeParams...), Params: st.Params, ReturnType: st.ReturnType, Body: st.Body, Closure: env})
 		return nil
 
 	case *ClassDefStmt:
@@ -588,7 +588,7 @@ func (ev *Evaluator) execStmt(s Stmt, env *Env) *signal {
 				errf(m.Line, "类「%s」里的属性和方法重名了：「%s」", st.Name, m.Name)
 			}
 			ownMethods[m.Name] = true
-			cls.Methods[m.Name] = &UserFunc{Name: st.Name + "." + m.Name, Params: m.Params, ReturnType: m.ReturnType, Body: m.Body, Closure: env, Owner: cls}
+			cls.Methods[m.Name] = &UserFunc{Name: st.Name + "." + m.Name, TypeParams: append(append([]string{}, st.TypeParams...), m.TypeParams...), Params: m.Params, ReturnType: m.ReturnType, Body: m.Body, Closure: env, Owner: cls}
 		}
 		// 解析「实现 接口1, 接口2」，并做方法签名检查
 		if len(st.Implements) > 0 || (parent != nil && len(parent.Interfaces) > 0) {
@@ -1367,7 +1367,7 @@ func (ev *Evaluator) invokeUser(f *UserFunc, args []Value, line int, self *Objec
 			// 默认值在调用时、在已经绑定了前面参数的局部环境里求值
 			val = ev.eval(p.Default, local)
 		}
-		if p.Type != "" && !ev.matchesType(val, p.Type) {
+		if p.Type != "" && !typeUsesAnyTypeParam(p.Type, f.TypeParams) && !ev.matchesType(val, p.Type) {
 			errf(line, "「%s」的参数「%s」要求是「%s」，得到的是「%s」", f.Name, p.Name, p.Type, valueTypeName(val))
 		}
 		local.define(p.Name, val)
@@ -1375,7 +1375,7 @@ func (ev *Evaluator) invokeUser(f *UserFunc, args []Value, line int, self *Objec
 	sig := ev.execBlock(f.Body, local)
 	if sig != nil {
 		if sig.kind == sigReturn {
-			if f.ReturnType != "" && !ev.matchesType(sig.val, f.ReturnType) {
+			if f.ReturnType != "" && !typeUsesAnyTypeParam(f.ReturnType, f.TypeParams) && !ev.matchesType(sig.val, f.ReturnType) {
 				errf(line, "「%s」声明返回「%s」，实际返回的是「%s」", f.Name, f.ReturnType, valueTypeName(sig.val))
 			}
 			return sig.val

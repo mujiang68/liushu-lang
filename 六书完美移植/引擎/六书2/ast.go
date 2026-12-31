@@ -74,9 +74,10 @@ type MemberExpr struct {
 }
 
 type NewExpr struct {
-	Class string
-	Args  []Expr
-	Line  int
+	Class    string
+	TypeArgs []string // 2.17：泛型类实例化类型参数，如 新建 盒子<整数32>(...)
+	Args     []Expr
+	Line     int
 }
 
 // ListComp 是 2.6 列表推导式：[元素 遍历 变量 在 列表 若 条件]
@@ -215,6 +216,7 @@ type Param struct {
 
 type FuncDefStmt struct {
 	Name       string
+	TypeParams []string // 2.17：泛型类型参数（如 <T, U>），运行时擦除
 	Params     []Param
 	ReturnType string
 	Body       *Block
@@ -223,12 +225,14 @@ type FuncDefStmt struct {
 
 type ClassField struct {
 	Name    string
-	Default Expr // 可以为 nil，表示默认是空
+	Type    string // 2.17：可选字段类型标注（属性 值: T）
+	Default Expr   // 可以为 nil，表示默认是空
 	Line    int
 }
 
 type ClassDefStmt struct {
 	Name       string
+	TypeParams []string // 2.17：泛型类类型参数（如 <T>），运行时擦除
 	Parent     string   // 可选父类名（单继承）
 	Implements []string // 可选实现的接口名（可多个）
 	Fields     []ClassField
