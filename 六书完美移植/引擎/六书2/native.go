@@ -30,7 +30,7 @@ const nativeUsage = `用法：六书 --原生编译 程序.ls [输出文件]
 （映射/过滤/归约/排序按/摘要/Base64/正则/文件/结构化文本等），并对数值局部变量做 float64 特化。
 暂不支持：图形窗口/三维/鼠标、我的世界联机等运行时内置模块；函数内部定义类/接口；
 「尝试/捕获/最后」里跳出外层的「返/跳出/跳过」（请先用变量接住结果，出了尝试块再返回）。
-（图形/联机程序请继续用 六书 程序.ls 解释执行。）
+（图形/联机程序请继续用 六书 程序.ls 解释执行。2.9 多线程/锁/通道/原子数在原生编译中同样支持。）
 `
 
 func runNativeCompile(args []string) int {
@@ -166,6 +166,7 @@ func nativeCompileFile(input, output string) error {
 		"ast.go": true, "lexer.go": true, "parser.go": true, "eval.go": true, "eval_data.go": true,
 		"value.go": true, "builtins.go": true, "stdlib.go": true, "errors.go": true, "version.go": true,
 		"module.go": true, "ext.go": true,
+		"concurrency.go":   true,
 		"console_other.go": true,
 	}
 	entries, err := os.ReadDir(engineDir)
@@ -560,4 +561,3 @@ func nativeCheckNestedImport(s Stmt) *LSErr {
 // ============================================================
 // 原生运行时模板（和引擎同一包，直接复用引擎的值、标准库与报错系统）
 // ============================================================
-
