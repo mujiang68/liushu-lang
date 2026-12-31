@@ -341,13 +341,23 @@ func (p *Parser) parseLet() Stmt {
 	if len(names) == 0 {
 		p.errHere("解构声明至少要写一个变量名")
 	}
+	// 2.15：可选的静态类型标注，如「设 甲: 整数32 = 1」。
+	// 类型标注只供 --静态检查 使用；解释器/原生运行仍按动态值执行。
+	typeName := ""
+	if !isDestructure && p.isOp(":") {
+		if len(names) != 1 {
+			p.errHere("带类型标注的声明一次只能写一个变量名")
+		}
+		p.advance() // :
+		typeName = p.parseTypeName()
+	}
 	if p.isKW("为") || p.isOp("=") {
 		p.advance()
 	} else {
 		p.errHere("变量名后面要写「为」或「=」")
 	}
 	val := p.parseExpr()
-	return &AssignStmt{Name: names[0], Names: names, Const: isConst, Destructure: isDestructure, Val: val, Line: line}
+	return &AssignStmt{Name: names[0], Names: names, Const: isConst, Destructure: isDestructure, Type: typeName, Val: val, Line: line}
 }
 
 func (p *Parser) parseSay() Stmt {

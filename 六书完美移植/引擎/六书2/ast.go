@@ -139,8 +139,9 @@ type AssignStmt struct {
 	Name        string
 	Names       []string // 2.3：多变量解构声明（设 [甲, 乙] 为 ... / 设 甲, 乙 为 ...）；旧代码只填 Name
 	Val         Expr
-	Const       bool // 2.3：常量绑定，不可重新赋值
-	Destructure bool // 2.3：方括号解构（即使只有一个变量也从列表拆）
+	Const       bool   // 2.3：常量绑定，不可重新赋值
+	Destructure bool   // 2.3：方括号解构（即使只有一个变量也从列表拆）
+	Type        string // 2.15：可选的单变量静态类型标注（设 甲: 整数32 = 1）；空串表示不标注
 	Line        int
 }
 
@@ -289,6 +290,7 @@ type ReturnStmt struct {
 }
 
 type BreakStmt struct{ Line int }
+
 type ContinueStmt struct{ Line int }
 
 type ImportStmt struct {

@@ -1,0 +1,57 @@
+六书 2.15（引擎 2.15.0）验证日志
+日期：2026-12-31
+环境：Linux x86-64 开发环境；Windows 目标为交叉构建 + PE32+/架构校验（本轮未在真实 Windows 11 实机逐项运行 2.15 新功能）
+
+一、本轮新增验证
+1. 静态类型检查正例：六书文档/六书2.15_静态类型检查测试.ls
+   - 命令：bin/六书_linux --静态检查 六书文档/六书2.15_静态类型检查测试.ls
+   - 输出：静态检查：通过（函数 14 个，类型标注 41 处）。
+   - 退出码：0
+2. 正例测试运行
+   - --测试：测试完成：通过 1，失败 0，共 1 个文件。
+   - 解释器：通过，输出 7 节 + “2.15 静态类型检查测试通过”
+   - --原生编译 linux-x64：通过；与解释器输出 diff 逐字节一致
+3. 静态检查负例：工作区/2.15/static_cases/（15 个）
+   - 01_变量初始化类型.ls：命中“变量「年龄」初始化要求是「数」”
+   - 02_变量赋值类型.ls：命中“给变量「年龄」赋值要求是「数」”
+   - 03_函数参数类型.ls：命中“调用函数「打招呼」第 1 个参数「名字」”
+   - 04_返回值类型.ls：命中“返回值要求是「数」”
+   - 05_固定宽度常量越界.ls：命中“常量 300 不满足范围 -128～127”
+   - 06_固定宽度窄化.ls：命中“变量「窄」初始化要求是「整数8」”
+   - 07_常量重赋值.ls：命中“常量「圆周率」不能重新赋值”
+   - 08_类继承不兼容.ls：命中“调用函数「摸动物」第 1 个参数「东西」”
+   - 09_未知类型.ls：命中“不是已知类型”
+   - 10_构造参数类型.ls：命中“新建「人」的构造参数第 1 个参数「名字」”
+   - 11_接口方法错误.ls：命中“调用函数「让叫」第 1 个参数「东西」”
+   - 12_枚举类型.ls：命中“给变量「选」赋值要求是「颜色」”
+   - 13_加号类型.ls：命中“「+」左右两边类型不兼容”
+   - 14_缺少返回值.ls：命中“函数声明返回「数」，但这里没有返回值”
+   - 15_方法不存在.ls：命中“类「狗」没有方法「跑」”
+   结果：15/15 全部非零退出并命中预期关键字。
+4. 六目标原生编译产物校验（linux-x64 / linux-arm64 / windows-x64 / windows-arm64 / darwin-x64 / darwin-arm64）
+   - linux-x64：ELF 64-bit LSB executable, x86-64
+   - linux-arm64：ELF 64-bit LSB executable, ARM aarch64
+   - windows-x64：PE32+ executable (console) x86-64, for MS Windows
+   - windows-arm64：PE32+ executable (console) Aarch64, for MS Windows
+   - darwin-x64：Mach-O 64-bit x86_64 executable
+   - darwin-arm64：Mach-O 64-bit arm64 executable
+5. Windows 版 2.15 引擎交叉构建
+   - amd64：PE32+ executable (console) x86-64, for MS Windows
+   - arm64：PE32+ executable (console) Aarch64, for MS Windows
+6. Go 单元测试（-race）与 vet
+   - go test -race -run 'TestStaticChecker|TestFixedWidth|TestResolveNativeTargets|TestParseNativeCompileArgs|TestConcurrencyRuntimeUnderRace|TestConcurrentModuleLoadUnderRace|TestUnjoinedThreadErrorPropagatesAtExit|TestLogicalCoreScaleRuntime'：PASS
+   - go vet ./...：PASS
+7. 全量回归
+   - 2.1–2.14：ALL_PASS_214（含 2.1–2.8、2.9–2.14 各脚本全部 PASS）
+   - 2.15 全矩阵：ALL_PASS_215
+   - 完整日志：工作区/2.15/matrix215.log（168 行，无 FAIL）
+
+二、Windows 11 发布包（2.15）
+- 工作区/2.15/六书2.15_Windows11_x64_ARM64_发布包.zip（约 22 MB）
+- 内容：六书_windows_x64.exe / 六书_windows_arm64.exe（2.15 引擎）、示例_你好_windows_x64.exe / arm64.exe、示例_2.15静态类型检查_windows_x64.exe、示例源码、README_Windows11使用说明.md
+- 校验：Windows 引擎 x64/ARM64 与示例 exe 均为 PE32+ 对应架构（file 校验通过）
+
+三、诚实边界
+- 2.15 的变量类型标注是静态契约，由 --静态检查 检查，不改变解释器/原生运行时求值；函数参数/返回值标注仍保留运行时校验（含固定宽度范围校验）。
+- 静态检查为单文件渐进式检查，模块导入/未标注动态值按「任意」处理。
+- Windows 新功能仅交叉构建与格式校验，未在真实 Windows 11 实机逐项运行 2.15 新测试。

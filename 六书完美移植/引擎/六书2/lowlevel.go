@@ -110,6 +110,21 @@ func llWrapInt(x float64, bits int, signed bool, name string) float64 {
 	return mod
 }
 
+// llMatchesFixed 判断数字值是否落在指定位宽、是否有符号的整数范围内（2.15 固定宽度类型标注）。
+func llMatchesFixed(v Value, bits int, signed bool) bool {
+	f, ok := v.(float64)
+	if !ok || math.IsNaN(f) || math.IsInf(f, 0) || f != math.Trunc(f) {
+		return false
+	}
+	if signed {
+		lo := -math.Ldexp(1, bits-1)
+		hi := math.Ldexp(1, bits-1)
+		return f >= lo && f < hi
+	}
+	hi := math.Ldexp(1, bits)
+	return f >= 0 && f < hi
+}
+
 // ---------- 线性内存沙箱 ----------
 
 const (

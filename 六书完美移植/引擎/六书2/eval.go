@@ -1399,6 +1399,22 @@ func (ev *Evaluator) matchesType(v Value, t string) bool {
 	case "整数":
 		f, ok := v.(float64)
 		return ok && f == math.Trunc(f)
+	case "整数8":
+		return llMatchesFixed(v, 8, true)
+	case "整数16":
+		return llMatchesFixed(v, 16, true)
+	case "整数32":
+		return llMatchesFixed(v, 32, true)
+	case "整数64":
+		return llMatchesFixed(v, 64, true)
+	case "无符号8":
+		return llMatchesFixed(v, 8, false)
+	case "无符号16":
+		return llMatchesFixed(v, 16, false)
+	case "无符号32":
+		return llMatchesFixed(v, 32, false)
+	case "无符号64":
+		return llMatchesFixed(v, 64, false)
 	case "文", "文字":
 		_, ok := v.(string)
 		return ok
