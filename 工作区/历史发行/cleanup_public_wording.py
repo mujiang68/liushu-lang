@@ -26,8 +26,9 @@ def git(*args, **kw):
 
 def main():
     changed = []
-    files = subprocess.run(["git", "ls-files"], cwd=ROOT, check=True,
-                           capture_output=True, text=True).stdout.splitlines()
+    raw = subprocess.run(["git", "ls-files", "-z"], cwd=ROOT, check=True,
+                         capture_output=True).stdout
+    files = [x.decode("utf-8", "surrogateescape") for x in raw.split(b"\0") if x]
     for rel in files:
         p = ROOT / rel
         if p.suffix.lower() not in EXTS or not p.is_file():
