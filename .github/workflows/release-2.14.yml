@@ -24,6 +24,15 @@ jobs:
         with:
           go-version: '1.23.0'
 
+      - name: 生成 HUD 字库
+        run: |
+          set -e
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq fonts-noto-cjk
+          python3 -m pip install --quiet pillow
+          python3 六书完美移植/工具/生成字库.py
+          ls -lh 六书完美移植/引擎/六书2/字库.bin
+
       - name: 准备发布文件
         run: |
           set -e
