@@ -38,13 +38,13 @@ func (g *nativeGen) genStmt(st Stmt, sc *nScope, ind string) string {
 		return fmt.Sprintf("%snSetField(%s, %q, %s, %d)\n", ind, g.expr(x.Obj, sc), x.Field, g.expr(x.Val, sc), x.Line)
 	case *SayStmt:
 		if len(x.Items) == 0 {
-			return ind + "fmt.Println()\n"
+			return ind + "lsPrintln()\n"
 		}
 		parts := make([]string, 0, len(x.Items))
 		for _, it := range x.Items {
 			parts = append(parts, "toText("+g.expr(it, sc)+", false)")
 		}
-		return fmt.Sprintf("%sfmt.Println(%s)\n", ind, strings.Join(parts, ", "))
+		return fmt.Sprintf("%slsPrintln(%s)\n", ind, strings.Join(parts, ", "))
 	case *ExprStmt:
 		if code, ok := g.tryFastExprStmt(x, sc, ind); ok {
 			return code
@@ -115,6 +115,28 @@ func (g *nativeGen) genStmt(st Stmt, sc *nScope, ind string) string {
 		fn := g.funcLiteral(x.Name, x.Params, x.ReturnType, x.Body, nil, sc.envVar, false, false, "", sc.outer)
 		if sig := g.typedTopDef[x]; sig != nil {
 			g.typedVisible[x.Name] = sig
+			// 2.9：强类型纯数值函数被当值传递（例如交给「启动线程」、高阶函数）时，
+			// 也走编译好的直调快路径；只有参数个数或类型不匹配时才退回通用实现，保持报错语义一致。
+			var wb strings.Builder
+			fmt.Fprintf(&wb, "%s{\n%s\tgenericFn%d := %s\n", ind, ind, x.Line, fn)
+			fmt.Fprintf(&wb, "%s\tfastFn%d := %s\n", ind, x.Line, sig.fnGo)
+			fmt.Fprintf(&wb, "%s\t%s.define(%q, &UserFunc{Name: %q, Params: %s, ReturnType: %q, Native: func(ev *Evaluator, self *Object, args []Value, line int) Value {\n", ind, sc.envVar, x.Name, x.Name, nParamsLiteral(x.Params), x.ReturnType)
+			fmt.Fprintf(&wb, "%s\t\tif len(args) == %d {\n", ind, len(sig.params))
+			for i := range sig.params {
+				fmt.Fprintf(&wb, "%s\t\t\tif x%d, ok := asNum(args[%d]); ok {\n", ind, i, i)
+			}
+			callArgs := make([]string, len(sig.params))
+			for i := range sig.params {
+				callArgs[i] = fmt.Sprintf("x%d", i)
+			}
+			fmt.Fprintf(&wb, "%s\t\t\t\treturn fastFn%d(%s)\n", ind, x.Line, strings.Join(callArgs, ", "))
+			for range sig.params {
+				fmt.Fprintf(&wb, "%s\t\t\t}\n", ind)
+			}
+			fmt.Fprintf(&wb, "%s\t\t}\n", ind)
+			fmt.Fprintf(&wb, "%s\t\treturn genericFn%d(ev, self, args, line)\n", ind, x.Line)
+			fmt.Fprintf(&wb, "%s\t}})\n%s}\n", ind, ind)
+			return wb.String()
 		}
 		return fmt.Sprintf("%s%s.define(%q, &UserFunc{Name: %q, Params: %s, ReturnType: %q, Native: %s})\n", ind, sc.envVar, x.Name, x.Name, nParamsLiteral(x.Params), x.ReturnType, fn)
 	case *ClassDefStmt:
