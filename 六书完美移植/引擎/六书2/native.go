@@ -40,6 +40,7 @@ const nativeUsage = `用法：六书 --原生编译 [--目标 目标] 程序.ls 
 尝试/捕获/抛出/最后、引入（编译期展开）、列表/字典/字符串/数字、常用标准库
 （映射/过滤/归约/排序按/摘要/Base64/正则/文件/结构化文本等），并对数值局部变量做 float64 特化。
 2.9/2.10/2.11 的线程、锁、通道、原子数、逻辑核心数/自动并发度、系统名称/处理器架构在原生编译中同样支持；
+2.12 的固定宽度整数、线性内存/地址、打包结构体、Win32 FFI（Windows 目标）也随原生编译编入产物；
 Windows 目标启用 UTF-8 控制台代码页，中文输出不乱码。
 暂不支持：图形窗口/三维/鼠标、我的世界联机等运行时内置模块；函数内部定义类/接口；
 「尝试/捕获/最后」里跳出外层的「返/跳出/跳过」（请先用变量接住结果，出了尝试块再返回）。
@@ -235,6 +236,9 @@ func nativeCompileFile(input, output string, target nativeTarget) error {
 		"module.go": true, "ext.go": true,
 		"concurrency.go":     true,
 		"platform.go":        true,
+		"lowlevel.go":        true,
+		"win32_windows.go":   true,
+		"win32_other.go":     true,
 		"console_other.go":   true,
 		"console_windows.go": true,
 	}
