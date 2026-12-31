@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 )
 
@@ -116,6 +117,33 @@ func TestConcurrentModuleLoadUnderRace(t *testing.T) {
 	}
 	if got := ev.globals.get("结果", 0); got != float64(8*9) {
 		t.Fatalf("并发加载模块结果不对：得到 %v，期望 72", got)
+	}
+}
+
+// 2.10：并发度可设置到 16/128/1024（不设固定线程池），1024 个真实线程在分片注册表下无丢失计数。
+func TestLogicalCoreScaleRuntime(t *testing.T) {
+	old := runtime.GOMAXPROCS(0)
+	defer runtime.GOMAXPROCS(old)
+	for _, n := range []int{16, 128, 1024} {
+		prev := runtime.GOMAXPROCS(n)
+		if got := runtime.GOMAXPROCS(0); got != n {
+			t.Fatalf("设置并发度(%d) 后读回 %d", n, got)
+		}
+		runtime.GOMAXPROCS(prev)
+	}
+	runtime.GOMAXPROCS(1024)
+	src := `#六书 2.10
+设 总数 = 新建原子(0)
+法 加一()：
+    原子加(总数, 1)
+遍历 序 从 1 到 1024：
+    启动线程(加一)
+等待全部线程()
+设 结果 = 原子读(总数)
+`
+	ev := runLSSourceForTest(t, src)
+	if got := ev.globals.get("结果", 0); got != float64(1024) {
+		t.Fatalf("1024 线程原子计数不对：得到 %v，期望 1024", got)
 	}
 }
 
