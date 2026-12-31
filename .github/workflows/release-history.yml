@@ -1,0 +1,25 @@
+name: 补发六书历史 Releases（2.0–2.13）
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/release-history.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  publish-history:
+    runs-on: ubuntu-latest
+    steps:
+      - name: 检出仓库（含历史提交）
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: 补发 2.0–2.13 历史 Releases
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python3 工作区/历史发行/publish_history.py
