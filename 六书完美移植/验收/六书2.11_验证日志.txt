@@ -1,0 +1,88 @@
+六书 2.11 验证日志（Windows 11 / 跨平台原生编译）
+日期：2026-12-31
+版本：六书 2.11 ｜ 引擎 2.11.0 ｜ 比特格式 1
+环境：云电脑 Linux x86-64 2 vCPU，Go 1.23.0 linux/amd64，无 Wine / 无 Windows 实机
+脚本：工作区/2.11/run_matrix211.sh
+结果：ALL_PASS_211
+
+产物体积：linux-x64 4,497,684 B；linux-arm64 4,402,047 B；windows-x64 4,636,160 B；windows-arm64 4,407,808 B；darwin-x64 4,433,120 B；darwin-arm64 4,310,594 B。
+Windows 版引擎交叉构建：bin/六书_windows_x64.exe（PE32+ console x86-64，约 13 MB）、bin/六书_windows_arm64.exe（PE32+ console Aarch64，约 13 MB）。
+边界说明：Windows 目标已验证 PE32+ 文件头/架构/Go 构建信息/交叉编译成功；未在真实 Windows 11 上运行验收，需 Windows 11 实机复测。
+
+========== 完整验证输出 ==========
+== 1. 2.1–2.10 全量回归 ==
+== 1. 2.1–2.9 全量回归 ==
+== 1. 旧版本 2.1–2.8 全量回归 ==
+== 六书 2.1–2.4 ==
+PASS  六书2.1_新特性测试 (--测试=0 解释器=0 原生=0 输出一致)
+PASS  六书2.1_原生综合测试 (--测试=0 解释器=0 原生=0 输出一致)
+PASS  六书2.2_匹配测试 (--测试=0 解释器=0 原生=0 输出一致)
+PASS  六书2.2_异常测试 (--测试=0 解释器=0 原生=0 输出一致)
+PASS  六书2.2_接口测试 (--测试=0 解释器=0 原生=0 输出一致)
+PASS  六书2.2_边界测试 (--测试=0 解释器=0 原生=0 输出一致)
+PASS  六书2.2_进阶边界测试 (--测试=0 解释器=0 原生=0 输出一致)
+PASS  六书2.2_默认值作用域测试 (--测试=0 解释器=0 原生=0 输出一致)
+PASS  六书2.3_常量与解构测试 (--测试=0 解释器=0 原生=0 输出一致)
+PASS  六书2.4_运算符重载测试 (--测试=0 解释器=0 原生=0 输出一致)
+PASS  六书2.4_运算符重载补充测试 (--测试=0 解释器=0 原生=0 输出一致)
+== 六书 2.5 ==
+PASS  六书2.5_模块系统测试 (--测试=0 解释器=0 原生=0 输出一致)
+PASS  六书2.5_扩展协议测试 (--测试=0 解释器=0 原生=0 输出一致)
+PASS  示例库/几何/测试 (--测试=0 解释器=0 原生=0 输出一致)
+PASS  示例库/统计/测试 (--测试=0 解释器=0 原生=0 输出一致)
+== 六书 2.6 ==
+PASS  六书2.6_英文关键字测试 (--测试=0 解释器=0 原生=0 输出一致)
+PASS  六书2.6_增强赋值测试 (--测试=0 解释器=0 原生=0 输出一致)
+PASS  六书2.6_推导式测试 (--测试=0 解释器=0 原生=0 输出一致)
+PASS  六书2.6_报错建议测试 (--测试=0 解释器=0 原生=0 输出一致)
+== 六书 2.7 ==
+PASS  六书2.7_性能优化语义测试 (--测试=0 解释器=0 原生=0 输出一致)
+== 六书 2.8 ==
+PASS  六书2.8_性能优化语义测试 (--测试=0 解释器=0 原生=0 输出一致)
+PASS  六书2.1_原生基准 (输出和值一致: 你好，原生六书！)
+ALL_PASS
+== 2. 六书 2.9 多线程测试 ==
+PASS  2.9 --测试 (测试完成：通过 1，失败 0，共 1 个文件。)
+PASS  2.9 解释器
+PASS  2.9 原生编译（与解释器输出逐字节一致）
+== 3. 并行加速演示（原生编译，2 线程） ==
+并发度 = 2
+校验和 = 360000003
+双线程加速倍数 = 1.93
+PASS  并行加速演示校验和正确
+== 4. Go 竞态检测与静态检查 ==
+PASS  go test -race 3 项并发单测
+PASS  go vet ./...
+ALL_PASS_29
+== 2. 六书 2.10 逻辑核扩展测试 ==
+PASS  2.10 --测试 (测试完成：通过 1，失败 0，共 1 个文件。)
+PASS  2.10 解释器
+PASS  2.10 原生编译（与解释器输出逐字节一致）
+== 3. Go 竞态检测与静态检查 ==
+PASS  go test -race 4 项并发单测（含 1024 线程）
+PASS  go vet ./...
+ALL_PASS_210
+== 2. 六书 2.11 跨平台原生测试 ==
+PASS  2.11 --测试 (测试完成：通过 1，失败 0，共 1 个文件。)
+PASS  2.11 解释器
+PASS  2.11 linux-x64 原生编译（与解释器输出逐字节一致）
+== 3. 六个目标产物格式与架构校验 ==
+PASS  linux-x64 产物校验：ELF 64-bit LSB executable, x86-64, version 1 (SYSV), statically linked, Go BuildID=0hrDMTXDNAAhchBRvvZ0/Rx85BO6LfYVypCa79daq/4mpziHKmwK3ZHLVrcI8e/N3LYD735XsLHHtulItnS, with debug_info, not stripped
+PASS  linux-arm64 产物校验：ELF 64-bit LSB executable, ARM aarch64, version 1 (SYSV), statically linked, Go BuildID=br0uAv1e0uazkNEihLXj/7lkpzzCOEBC1-gFhMBip/z4zCMeBzHbQzIlw6FGqM/b2qPfu-eFHMmV45yUcQc, with debug_info, not stripped
+PASS  windows-x64 产物校验：PE32+ executable (console) x86-64, for MS Windows
+PASS  windows-x64 构建信息 GOOS/GOARCH 正确
+PASS  windows-arm64 产物校验：PE32+ executable (console) Aarch64, for MS Windows
+PASS  darwin-x64 产物校验：Mach-O 64-bit x86_64 executable, flags:<|DYLDLINK|PIE>
+PASS  darwin-arm64 产物校验：Mach-O 64-bit arm64 executable, flags:<|DYLDLINK|PIE>
+== 4. Windows 默认输出后缀与 --目标=写法 ==
+PASS  windows-x64 未写输出路径时自动生成 .exe
+== 5. 非法目标 / 缺少目标名中文报错 ==
+PASS  未知目标返回 2 并给中文提示
+PASS  缺少目标名返回 2 并给中文提示
+== 6. Windows 版六书引擎交叉构建 ==
+PASS  Windows 引擎交叉构建 amd64：PE32+ executable (console) x86-64, for MS Windows
+PASS  Windows 引擎交叉构建 arm64：PE32+ executable (console) Aarch64, for MS Windows
+== 7. Go 单元测试（race）与 vet ==
+PASS  go test -race 6 项单测（含 2.11 目标解析与 1024 线程）
+PASS  go vet ./...
+ALL_PASS_211
