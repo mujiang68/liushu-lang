@@ -16,6 +16,7 @@ package main
 import (
 	"encoding/binary"
 	"math"
+	"math/bits"
 	"strings"
 	"sync"
 )
@@ -70,6 +71,13 @@ func init() {
 	builtins["内存复制"] = bMemCopy
 	builtins["内存比较"] = bMemCompare
 	builtins["内存清零"] = bMemZero
+	builtins["字节交换16"] = bSwap16
+	builtins["字节交换32"] = bSwap32
+	builtins["字节交换64"] = bSwap64
+	builtins["浮点位32"] = bFloatBits32
+	builtins["位转浮点32"] = bBitsFloat32
+	builtins["浮点位64"] = bFloatBits64
+	builtins["位转浮点64"] = bBitsFloat64
 }
 
 // ---------- 固定宽度整数 ----------
@@ -617,4 +625,48 @@ func bMemCompare(ev *Evaluator, args []Value) Value {
 	}
 	llMem.mu.Unlock()
 	return float64(0)
+}
+
+// ---------- 字节序与位重解释 ----------
+
+func bSwap16(ev *Evaluator, args []Value) Value {
+	argc("字节交换16", args, 1, 1)
+	v := uint16(toInt64(args[0], 0, "字节交换16() 的数值"))
+	return float64(bits.ReverseBytes16(v))
+}
+
+func bSwap32(ev *Evaluator, args []Value) Value {
+	argc("字节交换32", args, 1, 1)
+	v := uint32(toInt64(args[0], 0, "字节交换32() 的数值"))
+	return float64(bits.ReverseBytes32(v))
+}
+
+func bSwap64(ev *Evaluator, args []Value) Value {
+	argc("字节交换64", args, 1, 1)
+	v := uint64(toInt64(args[0], 0, "字节交换64() 的数值"))
+	return float64(bits.ReverseBytes64(v))
+}
+
+func bFloatBits32(ev *Evaluator, args []Value) Value {
+	argc("浮点位32", args, 1, 1)
+	f := mustNum(args[0], "浮点位32() 的数值")
+	return float64(math.Float32bits(float32(f)))
+}
+
+func bBitsFloat32(ev *Evaluator, args []Value) Value {
+	argc("位转浮点32", args, 1, 1)
+	u := uint32(toInt64(args[0], 0, "位转浮点32() 的整数位"))
+	return float64(math.Float32frombits(u))
+}
+
+func bFloatBits64(ev *Evaluator, args []Value) Value {
+	argc("浮点位64", args, 1, 1)
+	f := mustNum(args[0], "浮点位64() 的数值")
+	return float64(math.Float64bits(f))
+}
+
+func bBitsFloat64(ev *Evaluator, args []Value) Value {
+	argc("位转浮点64", args, 1, 1)
+	u := uint64(toInt64(args[0], 0, "位转浮点64() 的整数位"))
+	return math.Float64frombits(u)
 }
