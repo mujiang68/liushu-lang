@@ -41,6 +41,14 @@ const helpText = `六书 —— 用中文写程序的语言（附：六书比特
   · 模块原生 AOT：只含模块声明/导出/纯数值函数的静态模块编译成原生 Go 函数，顶层「别名.函数(数字…)」直调（模块加载/导出校验/动态引入语义不变）；
   · 数值累加器推导扩展：「累计 = 累计 + 对象.方法(号) / 模块.函数(号)」 等可判定为原生 float64 累加。
   详见《六书2.8_性能优化手册.md》与《六书2.8_性能对比报告.md》。
+
+六书 2.9 新特性：底层多线程与并发（解释器与 --原生编译 都支持）——
+  · 线程：启动线程(函数, 参数...)、等待线程(线程)、等待全部线程()、线程是否结束(线程)、线程编号(线程)；真实并发执行，共享全局变量与堆，独立调用栈，线程返回值/错误可传回；
+  · 锁：新建锁() / 新建读写锁() / 加锁 / 解锁 / 尝试加锁 / 加读锁 / 解读锁 / 尝试加读锁；
+  · 通道：新建通道(容量) / 通道发送 / 通道接收 / 尝试发送通道 / 尝试接收通道 / 关闭通道 / 通道已关闭 / 通道长度 / 通道容量（支持无缓冲 rendezvous 和有缓冲阻塞）；
+  · 原子数：新建原子(初值) / 原子读 / 原子写 / 原子加 / 原子比较交换（按 float64 位模式 CAS）；
+  · 并发控制：并发度() / 设置并发度(数) 控制并行 OS 线程数；主程序结束自动等待全部线程并传播线程错误。
+  详见《六书2.9_新特性手册.md》与《六书2.9_多线程测试.ls》。
 `
 
 var stdin = bufio.NewReaderSize(os.Stdin, 1<<16)
@@ -195,8 +203,9 @@ func execSource(ev *Evaluator, src string, echo bool) (ok bool) {
 		if es, is := prog.Stmts[0].(*ExprStmt); is {
 			v := ev.eval(es.X, ev.globals)
 			if v != nil {
-				fmt.Println(toText(v, false))
+				lsPrintln(toText(v, false))
 			}
+			ev.waitAllThreads()
 			return true
 		}
 	}
@@ -213,6 +222,7 @@ func execSource(ev *Evaluator, src string, echo bool) (ok bool) {
 		}
 		return false
 	}
+	ev.waitAllThreads()
 	return true
 }
 
@@ -248,8 +258,8 @@ func cmdNewLibrary(name string) int {
 
 	files := map[string]string{
 		"六书包.json": manifest,
-		"主.ls":       mainLs,
-		"测试.ls":     testLs,
+		"主.ls":     mainLs,
+		"测试.ls":    testLs,
 	}
 	for fname, content := range files {
 		if err := os.WriteFile(filepath.Join(dir, fname), []byte(content), 0o644); err != nil {
