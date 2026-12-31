@@ -8,47 +8,27 @@ import (
 	"strings"
 )
 
-// ===== 六书比特机（.lsb）—— 程序本身就是 0 和 1 =====
-//
-// 文件结构（只允许 0、1 和空白，空白只为看起来方便）：
-//
-//	[8 位 格式版本号] [16 位格] [16 位格] ...
-//
-// 版本号目前只有 00000001（= 1）。
-//
-// 每个 16 位格：4 位操作码 + 2 位甲寄存器 + 2 位乙寄存器 + 8 位立即数
-//
-//	操作码     4 位（16 种）
-//	甲寄存器   2 位（甲 / 乙 / 丙 / 丁）
-//	乙寄存器   2 位（甲 / 乙 / 丙 / 丁）
-//	立即数     8 位 立即数 / 地址 / 字符码（0~255）
-//
-// 例外：「印文」(1110) 占两格 —— 第一格是操作码本身，第二格是 16 位字符码点。
-// 地址数的是"第几格"（16 位一格，从 0 开始，印文 的字符码格也算一格）。
-
 const bitFormatVersion = 1
 
-// 16 个操作码
 const (
-	opHalt   byte = 0  // 停
-	opSet    byte = 1  // 置数  甲 = 立即数
-	opAdd    byte = 2  // 加    甲 += 乙
-	opSub    byte = 3  // 减    甲 -= 乙
-	opMul    byte = 4  // 乘    甲 *= 乙
-	opDiv    byte = 5  // 除    甲 /= 乙（整数，向零取整）
-	opMod    byte = 6  // 取余  甲 %= 乙
-	opPrint  byte = 7  // 印数  打印甲（十进制，带换行）
-	opPutc   byte = 8  // 印符  打印码点为甲的字符（不带换行）
-	opJump   byte = 9  // 跳    跳到 地址
-	opJz     byte = 10 // 零跳  甲 == 0 时跳到 地址
-	opJnz    byte = 11 // 非零跳 甲 != 0 时跳到 地址
-	opJeq    byte = 12 // 等跳  甲 == 乙 时跳到 地址
-	opJlt    byte = 13 // 小跳  甲 < 乙 时跳到 地址
-	opPrintc byte = 14 // 印文  下一格是字符码点，打印这个字
-	opRead   byte = 15 // 读入  从键盘读一个整数到甲
+	opHalt   byte = 0
+	opSet    byte = 1
+	opAdd    byte = 2
+	opSub    byte = 3
+	opMul    byte = 4
+	opDiv    byte = 5
+	opMod    byte = 6
+	opPrint  byte = 7
+	opPutc   byte = 8
+	opJump   byte = 9
+	opJz     byte = 10
+	opJnz    byte = 11
+	opJeq    byte = 12
+	opJlt    byte = 13
+	opPrintc byte = 14
+	opRead   byte = 15
 )
 
-// 四个寄存器的中文名。
 var bitRegNames = [4]string{"甲", "乙", "丙", "丁"}
 
 var bitOpNames = [16]string{
@@ -73,42 +53,21 @@ const bitHelpText = `六书比特 —— 用 0 和 1 直接写的指令体系（
 
 文件格式（空白可随便加，只看 0 和 1）：
   开头 8 位：格式版本号 00000001
-  之后每 16 位一格：4 位操作码 + 2 位甲寄存器 + 2 位乙寄存器 + 8 位立即数
-     4 位操作码（共 16 种）
-     2 位甲寄存器（甲 / 乙 / 丙 / 丁）
-     2 位乙寄存器（甲 / 乙 / 丙 / 丁）
-     8 位立即数 / 地址 / 字符码（0~255）
+  之后每 16 位一格：4 位操作码 + 2 位甲寄存器 + 2 位乙寄存器 + 8 位立即数`
 
-  例：  0001 00 00 00000001   →  置数 甲 1
-        0010 00 01 00000000   →  加 甲 乙
-        0111 00 00 00000000   →  印数 甲
-        0000 00 00 00000000   →  停
-
-  16 个操作码（按 0000~1111 排）：
-    0000 停      0001 置数    0010 加      0011 减
-    0100 乘      0101 除      0110 取余    0111 印数
-    1000 印符    1001 跳      1010 零跳    1011 非零跳
-    1100 等跳    1101 小跳    1110 印文    1111 读入
-
-  只有「印文」(1110) 占两格：第二格 16 位是字符码点（够写全部常用汉字）。
-  地址 = 第几格（16 位一格，从 0 开始数；版本号那 8 位不算）。`
-
-// bitInstr 是一条解开后的指令。
 type bitInstr struct {
-	word int   // 位于第几格（16 位一格，从 0 开始）
-	op   byte  // 操作码 0~15
-	a, b byte  // 甲、乙寄存器 0~3
-	imm  byte  // 8 位立即数 / 地址
-	text rune  // 印文 的字符
-	raw  uint16 // 这一格的原始 16 位
+	word int
+	op   byte
+	a, b byte
+	imm  byte
+	text rune
+	raw  uint16
 }
 
-// bitWord 把各字段拼成一个 16 位的格。
 func bitWord(op, a, b byte, imm int) uint16 {
 	return uint16(op&0xF)<<12 | uint16(a&3)<<10 | uint16(b&3)<<8 | uint16(imm&0xFF)
 }
 
-// wordBits 把一格变成 16 个 0/1。
 func wordBits(w uint16) string {
 	s := strconv.FormatUint(uint64(w), 2)
 	for len(s) < 16 {
@@ -117,7 +76,6 @@ func wordBits(w uint16) string {
 	return s
 }
 
-// bitsFromText 从 .lsb 文本里只挑出 0 和 1，别的字符一律报错（空白除外）。
 func bitsFromText(src string) (string, error) {
 	var sb strings.Builder
 	line := 1
@@ -126,7 +84,6 @@ func bitsFromText(src string) (string, error) {
 		case '\n':
 			line++
 		case ' ', '\t', '\r', '　', '\ufeff':
-			// 空白，忽略
 		case '0', '1':
 			sb.WriteRune(r)
 		default:
@@ -136,7 +93,6 @@ func bitsFromText(src string) (string, error) {
 	return sb.String(), nil
 }
 
-// decodeBits 把 0/1 串解成指令表，同时返回总格数。
 func decodeBits(bits string) ([]bitInstr, int, error) {
 	if len(bits) < 8 {
 		return nil, 0, fmt.Errorf("太短了：开头要有 8 位格式版本号（现在是 %d 位）", len(bits))
@@ -185,7 +141,6 @@ func isPrintableRune(r rune) bool {
 	return r >= 0x20 && r <= 0xFFFF && !(r >= 0xD800 && r <= 0xDFFF)
 }
 
-// runBits 执行一个比特程序，结果直接打到屏幕上。
 func runBits(bits string) error {
 	prog, total, err := decodeBits(bits)
 	if err != nil {
@@ -294,7 +249,6 @@ func runBits(bits string) error {
 	}
 }
 
-// formatBitInstr 把一条指令写成中文助记符。
 func formatBitInstr(in bitInstr) string {
 	switch in.op {
 	case opHalt:
@@ -317,7 +271,6 @@ func formatBitInstr(in bitInstr) string {
 	return fmt.Sprintf("未知操作码 %d", in.op)
 }
 
-// disasmBits 把 0/1 程序翻成带原始位的助记符清单。
 func disasmBits(bits string) (string, error) {
 	prog, total, err := decodeBits(bits)
 	if err != nil {
@@ -336,7 +289,6 @@ func disasmBits(bits string) (string, error) {
 	return sb.String(), nil
 }
 
-// runBitFile 读取并运行 .lsb（或 .lsa：先汇编再运行）。
 func runBitFile(path string) int {
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -350,7 +302,6 @@ func runBitFile(path string) int {
 			fmt.Fprintln(os.Stderr, "比特汇编错误："+err.Error())
 			return 1
 		}
-		// 汇编结果为了好看带了换行，解码前先把空白去掉
 		bits, err = bitsFromText(bits)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "比特错误："+err.Error())
@@ -370,7 +321,6 @@ func runBitFile(path string) int {
 	return 0
 }
 
-// runBitCLI 处理「六书 比特 ...」。
 func runBitCLI(args []string) int {
 	if len(args) == 0 {
 		fmt.Print(bitHelpText)
@@ -433,3 +383,4 @@ func runBitCLI(args []string) int {
 	default:
 		return runBitFile(args[0])
 	}
+}

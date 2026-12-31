@@ -8,18 +8,6 @@ import (
 )
 
 // 比特汇编器：把「中文助记符」写成的人类可读源码（.lsa）翻成纯 0/1 的 .lsb。
-//
-// 源码例子：
-//
-//	# 1 + 2 = 3
-//	置数 甲 1
-//	置数 乙 2
-//	加 甲 乙
-//	印数 甲
-//	停
-//
-// 语法：一行一条指令；标签写「循环:」（单独一行，或放一行开头）；
-// 操作数用空格或逗号隔开；# 或 ＃ 到行尾是注释；印文 后面直接写要打的字（可带引号）。
 
 type asmItem struct {
 	lineNo int
@@ -61,7 +49,6 @@ func splitOperands(s string) []string {
 	})
 }
 
-// cutLabel：行首书不是「名字:」或「名字：」？是就返回名字和剩下的内容。
 func cutLabel(s string) (name, rest string, ok bool) {
 	i := strings.IndexAny(s, ":：")
 	if i <= 0 {
@@ -123,7 +110,6 @@ func assembleBits(src string) (string, error) {
 		}
 		s = strings.TrimSpace(strings.ReplaceAll(s, "　", " "))
 
-		// 行首可以有多个标签
 		for {
 			name, rest, ok := cutLabel(s)
 			if !ok {
@@ -248,7 +234,6 @@ func assembleBits(src string) (string, error) {
 		word++
 	}
 
-	// 第二遍：把数字 / 标签解析成地址并拼成 16 位格
 	resolve := func(tok string, lineNo int) (int, error) {
 		if v, ok := labels[tok]; ok {
 			return v, nil
@@ -313,3 +298,4 @@ func assembleBits(src string) (string, error) {
 		sb.WriteByte('\n')
 	}
 	return sb.String(), nil
+}
