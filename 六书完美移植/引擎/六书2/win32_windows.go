@@ -21,9 +21,14 @@ import (
 var (
 	win32User32             = syscall.NewLazyDLL("user32.dll")
 	win32Kernel32           = syscall.NewLazyDLL("kernel32.dll")
+	win32Advapi32           = syscall.NewLazyDLL("advapi32.dll")
 	procMessageBoxW         = win32User32.NewProc("MessageBoxW")
 	procGetSystemDirectoryW = win32Kernel32.NewProc("GetSystemDirectoryW")
 	procGetCurrentProcessID = win32Kernel32.NewProc("GetCurrentProcessId")
+	procGetTempPathW        = win32Kernel32.NewProc("GetTempPathW")
+	procGetUserNameW        = win32Advapi32.NewProc("GetUserNameW")
+	procGetComputerNameW    = win32Kernel32.NewProc("GetComputerNameW")
+	procGetEnvironmentVarW  = win32Kernel32.NewProc("GetEnvironmentVariableW")
 )
 
 func init() {
@@ -34,6 +39,10 @@ func init() {
 	builtins["Win32消息框"] = bWin32MessageBox
 	builtins["Win32系统目录"] = bWin32SystemDir
 	builtins["Win32进程号"] = bWin32ProcessID
+	builtins["Win32临时目录"] = bWin32TempDir
+	builtins["Win32用户名"] = bWin32UserName
+	builtins["Win32计算机名"] = bWin32ComputerName
+	builtins["Win32环境变量"] = bWin32EnvVar
 }
 
 func bWin32MessageBox(ev *Evaluator, args []Value) Value {
@@ -78,4 +87,56 @@ func bWin32ProcessID(ev *Evaluator, args []Value) Value {
 	argc("Win32进程号", args, 0, 0)
 	r, _, _ := procGetCurrentProcessID.Call()
 	return float64(uint32(r))
+}
+
+func bWin32TempDir(ev *Evaluator, args []Value) Value {
+	argc("Win32临时目录", args, 0, 0)
+	var buf [520]uint16
+	r, _, _ := procGetTempPathW.Call(uintptr(len(buf)), uintptr(unsafe.Pointer(&buf[0])))
+	n := int(r)
+	if n <= 0 || n >= len(buf) {
+		errf(0, "Win32临时目录() 调用 GetTempPathW 失败")
+	}
+	return syscall.UTF16ToString(buf[:n])
+}
+
+func bWin32UserName(ev *Evaluator, args []Value) Value {
+	argc("Win32用户名", args, 0, 0)
+	var buf [520]uint16
+	sz := uint32(len(buf))
+	r, _, _ := procGetUserNameW.Call(uintptr(unsafe.Pointer(&buf[0])), uintptr(unsafe.Pointer(&sz)))
+	if r == 0 || sz <= 1 {
+		errf(0, "Win32用户名() 调用 GetUserNameW 失败")
+	}
+	return syscall.UTF16ToString(buf[:sz-1])
+}
+
+func bWin32ComputerName(ev *Evaluator, args []Value) Value {
+	argc("Win32计算机名", args, 0, 0)
+	var buf [520]uint16
+	sz := uint32(len(buf))
+	r, _, _ := procGetComputerNameW.Call(uintptr(unsafe.Pointer(&buf[0])), uintptr(unsafe.Pointer(&sz)))
+	if r == 0 || sz == 0 || sz >= uint32(len(buf)) {
+		errf(0, "Win32计算机名() 调用 GetComputerNameW 失败")
+	}
+	return syscall.UTF16ToString(buf[:sz])
+}
+
+func bWin32EnvVar(ev *Evaluator, args []Value) Value {
+	argc("Win32环境变量", args, 1, 1)
+	name, ok := args[0].(string)
+	if !ok {
+		errf(0, "Win32环境变量() 的变量名必须是文字")
+	}
+	np, err := syscall.UTF16PtrFromString(name)
+	if err != nil {
+		errf(0, "Win32环境变量() 的变量名包含无法转换的字符")
+	}
+	var buf [4096]uint16
+	r, _, _ := procGetEnvironmentVarW.Call(uintptr(unsafe.Pointer(np)), uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf)))
+	n := int(r)
+	if n == 0 || n >= len(buf) {
+		return ""
+	}
+	return syscall.UTF16ToString(buf[:n])
 }

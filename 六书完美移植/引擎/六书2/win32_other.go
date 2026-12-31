@@ -19,6 +19,10 @@ func init() {
 	builtins["Win32消息框"] = func(ev *Evaluator, args []Value) Value { return win32Unavailable("Win32消息框") }
 	builtins["Win32系统目录"] = func(ev *Evaluator, args []Value) Value { return win32Unavailable("Win32系统目录") }
 	builtins["Win32进程号"] = func(ev *Evaluator, args []Value) Value { return win32Unavailable("Win32进程号") }
+	builtins["Win32临时目录"] = func(ev *Evaluator, args []Value) Value { return win32Unavailable("Win32临时目录") }
+	builtins["Win32用户名"] = func(ev *Evaluator, args []Value) Value { return win32Unavailable("Win32用户名") }
+	builtins["Win32计算机名"] = func(ev *Evaluator, args []Value) Value { return win32Unavailable("Win32计算机名") }
+	builtins["Win32环境变量"] = func(ev *Evaluator, args []Value) Value { return win32Unavailable("Win32环境变量") }
 }
 
 func win32Unavailable(name string) Value {
