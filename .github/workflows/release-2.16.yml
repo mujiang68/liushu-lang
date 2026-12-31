@@ -1,0 +1,91 @@
+name: 同步并发布六书 2.16
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/release-2.16.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: 检出仓库
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: 展开 2.16 源码与文档更新并提交
+        run: |
+          set -e
+          for i in 1 2 3 4 5 6; do
+            if curl -L --fail --retry 4 --retry-all-errors --retry-delay 5 --connect-timeout 20 --max-time 300 --speed-limit 1024 --speed-time 60 --http1.1 -4 -o /tmp/payload-2.16.tar.gz "https://aka.doubaocdn.com/s/zZT4DEzCF4"; then
+              break
+            fi
+            echo "下载更新包失败，第 $i 轮，稍后重试"
+            sleep 5
+          done
+          tar -xzf /tmp/payload-2.16.tar.gz -C .
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if ! git diff --cached --quiet; then
+            git commit -m "发布六书 2.16：参数化容器、可空类型、返回值推断与跨模块静态检查"
+            git push origin HEAD:main
+          else
+            echo "工作区没有待提交的改动"
+          fi
+
+      - name: 安装 Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.23.0'
+
+      - name: 生成 HUD 字库
+        run: |
+          set -e
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq fonts-noto-cjk
+          python3 -m pip install --quiet pillow
+          python3 六书完美移植/工具/生成字库.py
+          ls -lh 六书完美移植/引擎/六书2/字库.bin
+
+      - name: 准备发布文件
+        run: |
+          set -e
+          mkdir -p dist
+          for i in 1 2 3 4 5 6; do
+            rm -f "dist/liushu-2.16.0-windows-x64-arm64.zip"
+            if curl -L --fail --retry 4 --retry-all-errors --retry-delay 5 --connect-timeout 20 --max-time 900 --speed-limit 1024 --speed-time 60 --http1.1 -4 -C - -o "dist/liushu-2.16.0-windows-x64-arm64.zip" "https://aka.doubaocdn.com/s/Wp5lD4ihoe"; then
+              if [ -s "dist/liushu-2.16.0-windows-x64-arm64.zip" ]; then
+                break
+              fi
+            fi
+            echo "下载 Windows 发布包失败，第 $i 轮，稍后重试"
+            sleep 5
+          done
+          test -s "dist/liushu-2.16.0-windows-x64-arm64.zip"
+          (cd "六书完美移植/引擎/六书2" && GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -o "$GITHUB_WORKSPACE/dist/liushu-linux-x64" . && GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -trimpath -o "$GITHUB_WORKSPACE/dist/liushu-linux-arm64" .)
+          git archive --format=zip --prefix="六书-2.16.0/" -o "dist/liushu-2.16.0-source.zip" HEAD
+          ls -lh dist
+          file dist/liushu-linux-x64 dist/liushu-linux-arm64
+
+      - name: 创建或更新 GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -e
+          if gh release view v2.16.0 >/dev/null 2>&1; then
+            for old in "2.16_._20261231.zip" "2.16_Windows11_x64_ARM64_.zip" "default._linux_arm64" "default._linux_x64"; do
+              gh release delete-asset v2.16.0 "$old" -y || true
+            done
+            gh release edit v2.16.0 --title "六书 2.16（2.16.0）" --notes-file "工作区/2.16/RELEASE_NOTES_2.16.md"
+            gh release upload v2.16.0 dist/* --clobber
+          else
+            gh release create v2.16.0 dist/* --target main --title "六书 2.16（2.16.0）" --notes-file "工作区/2.16/RELEASE_NOTES_2.16.md"
+          fi
+          gh release view v2.16.0 --json tagName,name,url,assets
