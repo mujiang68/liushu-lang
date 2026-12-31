@@ -27,7 +27,7 @@ jobs:
 
       - name: 确认没有残留
         run: |
-          if git grep -n '云电脑'; then
+          if git grep -n '云电脑' -- . ':(exclude)工作区/历史发行/cleanup_public_wording.py' ':(exclude).github/workflows/cleanup-wording.yml'; then
             echo '仍有残留称呼'
             exit 1
           fi
