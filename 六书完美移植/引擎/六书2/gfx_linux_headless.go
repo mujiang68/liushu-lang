@@ -2,7 +2,7 @@
 
 package main
 
-// 六书 1.5 云电脑移植试验后端：Linux 无窗口内存帧缓冲。
+// 六书 1.5 Linux 无窗口移植试验后端：Linux 无窗口内存帧缓冲。
 // 不需要 X11 / OpenGL / 显示服务器；开窗口() 只在内存里分配颜色缓冲和深度缓冲，
 // 所有 2D 绘制与 1.5 三维软件光栅化照常工作，配合同分支新增的 存画面(路径) 导出 PNG。
 // 注意：这个试验后端不渲染中文字（没有 GDI），中文 HUD 文字需要 Windows 正式后端或后期叠加。
@@ -169,7 +169,7 @@ func windowLine(x1, y1, x2, y2 int, color uint32) {
 }
 
 func windowText(x, y int, s string, color uint32, scale int) {
-	// 云电脑无窗口后端没有字体：中文文字不绘制，几何与三维画面正常。
+	// 开发环境无窗口后端没有字体：中文文字不绘制，几何与三维画面正常。
 }
 
 func windowTextWidth(s string, scale int) int {

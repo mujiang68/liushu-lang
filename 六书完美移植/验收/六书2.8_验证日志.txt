@@ -81,8 +81,8 @@
 
 九、源码包与交付
 ----------------
-- 源码包：六书文档/六书2.8_源码_20261230.zip（含引擎源码、2.8 测试/测试模块、2.1–2.8 回归脚本、fuzz28/27/26、bench_suite 2.8、2.8 文档三件套、验证日志、云电脑记忆副本；不含二进制/凭据）。
-- 云电脑记忆：/home/user/MarvisMemory/项目/六书语言/10_任务进度.md（顶部 2026-12-30 2.8 条目）、/home/user/MarvisMemory/sessions/20261230_六书2.8性能冲刺.md、/home/user/MarvisMemory/索引.md。
+- 源码包：六书文档/六书2.8_源码_20261230.zip（含引擎源码、2.8 测试/测试模块、2.1–2.8 回归脚本、fuzz28/27/26、bench_suite 2.8、2.8 文档三件套、验证日志、本地记忆副本；不含二进制/凭据）。
+- 本地记忆：/home/user/MarvisMemory/项目/六书语言/10_任务进度.md（顶部 2026-12-30 2.8 条目）、/home/user/MarvisMemory/sessions/20261230_六书2.8性能冲刺.md、/home/user/MarvisMemory/索引.md。
 - GitHub 同步：mujiang68/liushu-lang（main），逐文件 create_or_update_file，远端 sha/size 与本地核验一致；eval.go 拆分后的最终文件同步记录见 工作区/2.8/github_sync_report*.md（最终以报告3为准）。未操作 X99，未写入任何凭据。
 
 结论：2.1–2.8 解释器+原生回归全过（ALL_PASS），2.8 语义测试逐字节一致，随机差分 106 程序 0 不一致，GL/窗口冒烟与 go vet 通过，原生产物静态 ELF 且纯净、旧语法兼容，P0 三项性能目标（对象/接口方法、列表/字典集合、模块原生 AOT）均完成并如实记录剩余差距。

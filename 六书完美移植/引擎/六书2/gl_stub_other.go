@@ -5,7 +5,7 @@ package main
 import "fmt"
 
 // 非 Linux/cgo 构建（例如交叉编译 Windows 版）下的图形占位。
-// 六书 2.0 的 OpenGL 后端先接入云电脑 EGL/GLES3；Windows WGL 后端后续接入。
+// 六书 2.0 的 OpenGL 后端先接入Linux EGL/GLES3；Windows WGL 后端后续接入。
 
 func glAvailable() bool { return false }
 func glInit(w, h int) error {

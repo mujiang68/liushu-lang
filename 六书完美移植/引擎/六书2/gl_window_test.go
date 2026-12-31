@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-// 需要有 X11 显示（云电脑上用 xvfb-run 跑）：验证 X11+EGL 窗口可以创建、出帧、收输入事件并正常关闭。
+// 需要有 X11 显示（无显示服务器上用 xvfb-run 跑）：验证 X11+EGL 窗口可以创建、出帧、收输入事件并正常关闭。
 func TestWindowSmoke(t *testing.T) {
 	if err := glInitWindow(480, 270, "六书窗口冒烟测试"); err != nil {
 		t.Fatalf("开窗失败：%v", err)

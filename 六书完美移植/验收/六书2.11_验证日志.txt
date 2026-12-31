@@ -1,7 +1,7 @@
 六书 2.11 验证日志（Windows 11 / 跨平台原生编译）
 日期：2026-12-31
 版本：六书 2.11 ｜ 引擎 2.11.0 ｜ 比特格式 1
-环境：云电脑 Linux x86-64 2 vCPU，Go 1.23.0 linux/amd64，无 Wine / 无 Windows 实机
+环境：开发环境 Linux x86-64 2 vCPU，Go 1.23.0 linux/amd64，无 Wine / 无 Windows 实机
 脚本：工作区/2.11/run_matrix211.sh
 结果：ALL_PASS_211
 
