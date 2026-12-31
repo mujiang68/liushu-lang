@@ -30,7 +30,7 @@ def main():
                          capture_output=True).stdout
     files = [x.decode("utf-8", "surrogateescape") for x in raw.split(b"\0") if x]
     for rel in files:
-        if rel == "工作区/历史发行/cleanup_public_wording.py":
+        if rel == "工作区/历史发行/cleanup_public_wording.py" or rel.startswith(".github/workflows/"):
             continue
         p = ROOT / rel
         if p.suffix.lower() not in EXTS or not p.is_file():
