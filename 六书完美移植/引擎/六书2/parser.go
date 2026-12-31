@@ -1,6 +1,9 @@
 package main
 
-import "fmt"
+import (
+	"fmt"
+	"strings"
+)
 
 // 运算符优先级（数字越大越先算）
 var precedence = map[string]int{
@@ -530,10 +533,47 @@ func (p *Parser) parseTypeName() string {
 	t := p.peek()
 	if t.Type == tIdent || (t.Type == tKW && (t.Str == "空" || t.Str == "法")) {
 		p.advance()
-		return t.Str
+		name := t.Str
+		if name == "小于" {
+			name = "<"
+		}
+		// 2.16：参数化类型与可空类型，例如「列<整数32>」「典<文, 数>」「可空<整数32>」。
+		if p.isOp("<") {
+			p.advance()
+			args := []string{}
+			for {
+				args = append(args, p.parseTypeName())
+				if p.isOp(",") {
+					p.advance()
+					continue
+				}
+				break
+			}
+			p.expectTypeClose()
+			return name + "<" + strings.Join(args, ",") + ">"
+		}
+		return name
 	}
-	p.errHere("类型标注后面要跟类型名，比如「数」「文」「真假」「列」「典」「空」或类名")
+	p.errHere("类型标注后面要跟类型名，比如「数」「文」「真假」「列<整数32>」「典<文, 数>」「可空<整数32>」或类名")
 	return ""
+}
+
+// expectTypeClose 吃掉类型参数的右尖括号。嵌套泛型末尾的「>>」会被词法器当成
+// 一个右移运算符，这里把它拆成两个右尖括号，保证「列<列<整数32>>」能解析。
+func (p *Parser) expectTypeClose() {
+	if p.isOp(">") {
+		p.advance()
+		return
+	}
+	if p.isOp(">>") {
+		p.toks[p.pos].Str = ">"
+		return
+	}
+	if p.isOp(">=") {
+		p.toks[p.pos].Str = "="
+		return
+	}
+	p.errHere("泛型类型少了右尖括号「>」")
 }
 
 func (p *Parser) parseClass() Stmt {

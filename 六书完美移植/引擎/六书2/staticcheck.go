@@ -1,23 +1,23 @@
 package main
 
 // ============================================================
-// 六书 2.15 --静态检查：渐进式静态类型检查器
+// 六书 2.16 --静态检查：渐进式静态类型检查器（二阶：泛型容器/可空/返回值推断/跨模块）
 //
 // 设计目标：
 //   - 不改变已有动态语义：没有标注的变量/函数仍按运行时动态类型执行；
 //   - 对带有类型标注的位置做编译期检查：变量初始化/赋值、函数实参、返回值、
 //     固定宽度整数常量范围、类/接口继承关系；
 //   - 无法确定的类型按「任意」处理，只报告能够静态确定的不兼容，避免误报；
-//   - 固定宽度类型（整数8/16/32/64、无符号8/16/32/64）在运行时由
-//     matchesType / llMatchesFixed 做范围校验；变量标注是静态契约，由
+//   - 2.16 新增：列<T>/典<K,V>/可空<T> 类型表达式、未标注函数返回值推断、
+//     内置函数签名检查、跨模块检查（见 staticcheck_modules.go）；
+//   - 固定宽度类型（整数8/16/32/64、无符号8/16/32/64）与参数化容器在运行时由
+//     matchesType / llMatchesFixed 做递归校验；变量标注是静态契约，由
 //     --静态检查 负责检查（解释器与原生后端不改变求值方式）。
 // ============================================================
 
 import (
 	"fmt"
 	"math"
-	"os"
-	"sort"
 	"strconv"
 	"strings"
 )
@@ -39,6 +39,7 @@ type staticVar struct {
 	IsConst  bool
 	HasNum   bool
 	Num      float64
+	Mod      *staticUnit // 命名空间引入的模块（Typ 为「模块」时有效）
 }
 
 type staticChecker struct {
@@ -47,6 +48,7 @@ type staticChecker struct {
 	interfaces  map[string]*InterfaceDefStmt
 	enums       map[string]*EnumDefStmt
 	globalDecls map[string]*staticVar
+	fieldTypes  map[string]map[string]string // 类名 → 字段名 → 静态类型（由默认值推断）
 
 	envs        []map[string]*staticVar
 	returnStack []string
@@ -55,17 +57,46 @@ type staticChecker struct {
 	issues      []staticIssue
 	checked     int
 	annotations int
+
+	// 2.16：函数返回值类型推断与跨模块检查。
+	inferred         map[*FuncDefStmt]string // 本文件未标注函数的推断返回类型
+	funcReturns      map[*FuncDefStmt]string // 所有已知函数（含导入函数）的返回类型
+	inferredCount    int
+	modulesCount     int
+	silent           bool
+	collectReturn    bool
+	returnAccum      map[*FuncDefStmt]string
+	currentFunc      *FuncDefStmt
+	project          *staticProject
+	unit             *staticUnit
+	processedImports map[*ImportStmt]bool
 }
 
 func newStaticChecker(prog *Block) *staticChecker {
 	c := &staticChecker{
-		funcs:       map[string]*FuncDefStmt{},
-		classes:     map[string]*ClassDefStmt{},
-		interfaces:  map[string]*InterfaceDefStmt{},
-		enums:       map[string]*EnumDefStmt{},
-		globalDecls: map[string]*staticVar{},
+		funcs:            map[string]*FuncDefStmt{},
+		classes:          map[string]*ClassDefStmt{},
+		interfaces:       map[string]*InterfaceDefStmt{},
+		enums:            map[string]*EnumDefStmt{},
+		globalDecls:      map[string]*staticVar{},
+		fieldTypes:       map[string]map[string]string{},
+		inferred:         map[*FuncDefStmt]string{},
+		funcReturns:      map[*FuncDefStmt]string{},
+		processedImports: map[*ImportStmt]bool{},
 	}
 	c.collectDefs(prog)
+	// 预收集字段默认值的静态类型，供 methods 与返回值推断使用。
+	for _, cls := range c.classes {
+		c.fieldTypes[cls.Name] = map[string]string{}
+		for _, f := range cls.Fields {
+			if f.Default == nil {
+				continue
+			}
+			if it := c.infer(f.Default); it.Typ != "" && it.Typ != "任意" {
+				c.fieldTypes[cls.Name][f.Name] = scNormType(it.Typ)
+			}
+		}
+	}
 	// 预先登记顶层显式标注/常量，方便函数体引用定义在后面的全局变量。
 	for _, st := range prog.Stmts {
 		if a, ok := st.(*AssignStmt); ok {
@@ -99,7 +130,17 @@ func (c *staticChecker) collectDefs(prog *Block) {
 }
 
 func (c *staticChecker) issue(line int, format string, args ...any) {
-	c.issues = append(c.issues, staticIssue{Line: line, Msg: fmt.Sprintf(format, args...)})
+	if c.silent {
+		return
+	}
+	msg := fmt.Sprintf(format, args...)
+	// 同一个表达式可能被 checkValue 与类型推断各访问一次，避免重复报同一条错误。
+	for _, old := range c.issues {
+		if old.Line == line && old.Msg == msg {
+			return
+		}
+	}
+	c.issues = append(c.issues, staticIssue{Line: line, Msg: msg})
 }
 
 func (c *staticChecker) curEnv() map[string]*staticVar {
@@ -131,26 +172,7 @@ func (c *staticChecker) define(name string, v *staticVar) {
 // ---------- 类型名与兼容性 ----------
 
 func scNormType(t string) string {
-	t = strings.TrimSpace(t)
-	switch t {
-	case "数字":
-		return "数"
-	case "文字":
-		return "文"
-	case "逻辑":
-		return "真假"
-	case "列表":
-		return "列"
-	case "字典":
-		return "典"
-	case "函数":
-		return "法"
-	case "互斥锁":
-		return "锁"
-	case "原子数":
-		return "原子"
-	}
-	return t
+	return normTypeString(t)
 }
 
 var scBuiltinTypes = map[string]bool{
@@ -162,21 +184,45 @@ var scBuiltinTypes = map[string]bool{
 }
 
 func (c *staticChecker) knownTypeName(t string) bool {
-	t = scNormType(t)
-	if t == "" || t == "任意" {
+	lt, ok := parseLSType(t)
+	if !ok {
+		return false
+	}
+	return c.knownParsedType(lt)
+}
+
+func (c *staticChecker) knownParsedType(lt lsType) bool {
+	switch lt.Name {
+	case "", "任意":
+		return len(lt.Args) == 0
+	case "可空":
+		return len(lt.Args) == 1 && c.knownParsedType(lt.Args[0])
+	case "列":
+		if len(lt.Args) == 0 {
+			return true
+		}
+		return len(lt.Args) == 1 && c.knownParsedType(lt.Args[0])
+	case "典":
+		if len(lt.Args) == 0 {
+			return true
+		}
+		return len(lt.Args) == 2 && c.knownParsedType(lt.Args[0]) && c.knownParsedType(lt.Args[1])
+	}
+	if len(lt.Args) != 0 {
+		return false
+	}
+	if scBuiltinTypes[lt.Name] {
 		return true
 	}
-	if scBuiltinTypes[t] {
-		return true
-	}
-	if c.classes[t] != nil || c.interfaces[t] != nil || c.enums[t] != nil {
-		return true
-	}
-	return false
+	return c.classes[lt.Name] != nil || c.interfaces[lt.Name] != nil || c.enums[lt.Name] != nil
 }
 
 func scIsNumeric(t string) bool {
-	switch scNormType(t) {
+	lt, ok := parseLSType(t)
+	if !ok || len(lt.Args) != 0 {
+		return false
+	}
+	switch lt.Name {
 	case "数", "整数", "整数8", "整数16", "整数32", "整数64", "无符号8", "无符号16", "无符号32", "无符号64":
 		return true
 	}
@@ -184,11 +230,112 @@ func scIsNumeric(t string) bool {
 }
 
 func scIsFixed(t string) bool {
-	switch scNormType(t) {
+	lt, ok := parseLSType(t)
+	if !ok || len(lt.Args) != 0 {
+		return false
+	}
+	switch lt.Name {
 	case "整数8", "整数16", "整数32", "整数64", "无符号8", "无符号16", "无符号32", "无符号64":
 		return true
 	}
 	return false
+}
+
+func scNullableInner(t string) (string, bool) {
+	lt, ok := parseLSType(t)
+	if !ok || lt.Name != "可空" || len(lt.Args) != 1 {
+		return "", false
+	}
+	return lt.Args[0].String(), true
+}
+
+func scIterElem(t string) string {
+	lt, ok := parseLSType(t)
+	if !ok {
+		return "任意"
+	}
+	switch lt.Name {
+	case "文":
+		return "文"
+	case "列":
+		if len(lt.Args) == 1 {
+			return lt.Args[0].String()
+		}
+	case "典":
+		if len(lt.Args) == 2 {
+			return lt.Args[0].String()
+		}
+	}
+	return "任意"
+}
+
+// scUnknownType 只在返回值推断的迭代过程中表示「还没算出来」。
+const scUnknownType = "未知"
+
+// scMergeTypes 合并多个分支/返回值的静态类型；冲突时退回「任意」。
+func scMergeTypes(a, b string) string {
+	a, b = scNormType(a), scNormType(b)
+	if a == "" || a == scUnknownType {
+		if b == "" {
+			return a
+		}
+		return b
+	}
+	if b == "" || b == scUnknownType {
+		return a
+	}
+	if a == "任意" || b == "任意" {
+		return "任意"
+	}
+	if a == b {
+		return a
+	}
+	// 可空合并：可空<T> + T → 可空<T>；可空<T> + 可空<U> → 可空<合并(T,U)>
+	ai, an := scNullableInner(a)
+	bi, bn := scNullableInner(b)
+	if an || bn {
+		if !an {
+			ai = a
+		}
+		if !bn {
+			bi = b
+		}
+		inner := scMergeTypes(ai, bi)
+		if inner == "任意" {
+			return "任意"
+		}
+		return "可空<" + inner + ">"
+	}
+	if a == "空" {
+		return "可空<" + b + ">"
+	}
+	if b == "空" {
+		return "可空<" + a + ">"
+	}
+	// 参数化容器逐元素合并。
+	at, aok := parseLSType(a)
+	bt, bok := parseLSType(b)
+	if aok && bok && at.Name == bt.Name {
+		if at.Name == "列" && len(at.Args) == 1 && len(bt.Args) == 1 {
+			inner := scMergeTypes(at.Args[0].String(), bt.Args[0].String())
+			if inner == "任意" {
+				return "列<任意>"
+			}
+			return "列<" + inner + ">"
+		}
+		if at.Name == "典" && len(at.Args) == 2 && len(bt.Args) == 2 {
+			k := scMergeTypes(at.Args[0].String(), bt.Args[0].String())
+			v := scMergeTypes(at.Args[1].String(), bt.Args[1].String())
+			if k == "任意" || v == "任意" {
+				return "典<任意,任意>"
+			}
+			return "典<" + k + "," + v + ">"
+		}
+	}
+	if scIsNumeric(a) && scIsNumeric(b) {
+		return "数"
+	}
+	return "任意"
 }
 
 type scRange struct {
@@ -197,7 +344,11 @@ type scRange struct {
 }
 
 func scFixedRange(t string) (scRange, bool) {
-	switch scNormType(t) {
+	lt, ok := parseLSType(t)
+	if !ok || len(lt.Args) != 0 {
+		return scRange{}, false
+	}
+	switch lt.Name {
 	case "整数8":
 		return scRange{-128, 128, "-128～127"}, true
 	case "整数16":
@@ -247,29 +398,89 @@ func (c *staticChecker) assignable(dst, src string) bool {
 	if dst == src {
 		return true
 	}
-	if dst == "数" && scIsNumeric(src) {
+	dt, dok := parseLSType(dst)
+	st, sok := parseLSType(src)
+	if !dok || !sok {
+		return false
+	}
+	// 可空：可空<T> 接受 空 或 T；可空<T> 不能直接当 T 用。
+	if dt.Name == "可空" {
+		if len(dt.Args) != 1 {
+			return false
+		}
+		if st.Name == "空" {
+			return true
+		}
+		if st.Name == "可空" && len(st.Args) == 1 {
+			return c.assignable(dt.Args[0].String(), st.Args[0].String())
+		}
+		return c.assignable(dt.Args[0].String(), src)
+	}
+	if st.Name == "可空" {
+		return false
+	}
+	// 参数化列表：裸「列」表示任意元素；列<T> 协变兼容（只读视角）。
+	if dt.Name == "列" {
+		if st.Name != "列" || len(dt.Args) > 1 || len(st.Args) > 1 {
+			return false
+		}
+		if len(dt.Args) == 0 || (len(dt.Args) == 1 && scNormType(dt.Args[0].String()) == "任意") {
+			return true
+		}
+		if len(st.Args) == 0 {
+			return false
+		}
+		return c.assignable(dt.Args[0].String(), st.Args[0].String())
+	}
+	if st.Name == "列" {
+		return false
+	}
+	// 参数化字典：键和值都要兼容。
+	if dt.Name == "典" {
+		if st.Name != "典" || (len(dt.Args) != 0 && len(dt.Args) != 2) || (len(st.Args) != 0 && len(st.Args) != 2) {
+			return false
+		}
+		if len(dt.Args) == 0 ||
+			(scNormType(dt.Args[0].String()) == "任意" && scNormType(dt.Args[1].String()) == "任意") {
+			return true
+		}
+		if len(st.Args) == 0 {
+			return false
+		}
+		return c.assignable(dt.Args[0].String(), st.Args[0].String()) &&
+			c.assignable(dt.Args[1].String(), st.Args[1].String())
+	}
+	if st.Name == "典" {
+		return false
+	}
+	// 其它类型不允许带参数（例如 可空<整数32><...>、数<文> 等）。
+	if len(dt.Args) != 0 || len(st.Args) != 0 {
+		return false
+	}
+	dn, sn := dt.Name, st.Name
+	if dn == "数" && scIsNumeric(sn) {
 		return true
 	}
-	if dst == "整数" && scIsNumeric(src) {
+	if dn == "整数" && scIsNumeric(sn) {
 		// 普通「数」赋给「整数」在运行时会校验，静态只对常量做取整检查。
 		return true
 	}
-	if scIsFixed(dst) {
-		if scIsFixed(src) {
-			dr, _ := scFixedRange(dst)
-			sr, _ := scFixedRange(src)
+	if scIsFixed(dn) {
+		if scIsFixed(sn) {
+			dr, _ := scFixedRange(dn)
+			sr, _ := scFixedRange(sn)
 			return dr.Lo <= sr.Lo && sr.HiEx <= dr.HiEx
 		}
 		return false // 普通数/未知数要显式用 整数32(...) 之类的转换
 	}
-	if dst == "对象" && (c.classes[src] != nil || c.interfaces[src] != nil) {
+	if dn == "对象" && (c.classes[sn] != nil || c.interfaces[sn] != nil) {
 		return true
 	}
-	if c.classes[dst] != nil && c.classes[src] != nil {
-		return c.classIsA(src, dst)
+	if c.classes[dn] != nil && c.classes[sn] != nil {
+		return c.classIsA(sn, dn)
 	}
-	if c.interfaces[dst] != nil && c.classes[src] != nil {
-		return c.classIsA(src, dst)
+	if c.interfaces[dn] != nil && c.classes[sn] != nil {
+		return c.classIsA(sn, dn)
 	}
 	return false
 }
@@ -285,7 +496,8 @@ func (c *staticChecker) valueHasNumFits(t string, info staticInfo) (bool, bool) 
 		}
 		return true, info.Num >= r.Lo && info.Num < r.HiEx
 	}
-	if scNormType(t) == "整数" {
+	lt, ok := parseLSType(t)
+	if ok && lt.Name == "整数" && len(lt.Args) == 0 {
 		return true, !math.IsNaN(info.Num) && !math.IsInf(info.Num, 0) && info.Num == math.Trunc(info.Num)
 	}
 	return false, true
@@ -297,6 +509,54 @@ func (c *staticChecker) checkValue(expr Expr, expected string, line int, context
 	if expected == "" || expected == "任意" {
 		c.infer(expr)
 		return
+	}
+	et, eok := parseLSType(expected)
+	if eok {
+		// 可空<T>：空字面量直接通过；T 与 可空<U> 按兼容性判断；数值/容器常量再按内层 T 细查。
+		if et.Name == "可空" && len(et.Args) == 1 {
+			if lit, ok := expr.(*Literal); ok && lit.Val == nil {
+				return
+			}
+			info := c.infer(expr)
+			if info.Typ == "" || scNormType(info.Typ) == "任意" {
+				return
+			}
+			if c.assignable(expected, info.Typ) || scNormType(info.Typ) == "空" {
+				return
+			}
+			_, isList := expr.(*ListLit)
+			_, isDict := expr.(*DictLit)
+			if info.HasNum || isList || isDict {
+				c.checkValue(expr, et.Args[0].String(), line, context)
+				return
+			}
+			if _, ok := scNullableInner(info.Typ); ok {
+				c.issue(line, "%s要求是「%s」，得到的是「%s」（可能为空，且内层类型不兼容）", context, expected, scTypeDisplay(info.Typ))
+				return
+			}
+			c.issue(line, "%s要求是「%s」，得到的是「%s」", context, expected, scTypeDisplay(info.Typ))
+			return
+		}
+		// 列<T> 字面量：逐元素检查，报错信息能精确到第几个元素。
+		if et.Name == "列" && len(et.Args) == 1 {
+			if lit, ok := expr.(*ListLit); ok {
+				for i, it := range lit.Items {
+					c.checkValue(it, et.Args[0].String(), line, fmt.Sprintf("%s的第 %d 个元素", context, i+1))
+				}
+				return
+			}
+		}
+		// 典<K,V> 字面量：逐键值检查。
+		if et.Name == "典" && len(et.Args) == 2 {
+			if lit, ok := expr.(*DictLit); ok {
+				for i := range lit.Keys {
+					c.checkValue(lit.Keys[i], et.Args[0].String(), line, fmt.Sprintf("%s的第 %d 个键", context, i+1))
+					c.checkValue(lit.Vals[i], et.Args[1].String(), line, fmt.Sprintf("%s的第 %d 个值", context, i+1))
+				}
+				return
+			}
+		}
+		// 嵌套可空/容器与非字面量表达式：先推断再比较。
 	}
 	info := c.infer(expr)
 	if info.Typ == "" || scNormType(info.Typ) == "任意" {
@@ -312,9 +572,17 @@ func (c *staticChecker) checkValue(expr Expr, expected string, line int, context
 			return
 		}
 	}
-	if scNormType(expected) == "整数" {
+	if expected == "整数" {
 		if hasNum, ok := c.valueHasNumFits("整数", info); hasNum && !ok {
 			c.issue(line, "%s要求是「整数」，常量 %s 不是整数", context, scNumText(info.Num))
+			return
+		}
+	}
+	// 可空类型赋给非可空类型时给专门提示，避免用户只看到两个类型名。
+	if inner, ok := scNullableInner(info.Typ); ok {
+		if expLT, ok2 := parseLSType(expected); !ok2 || expLT.Name != "可空" {
+			c.issue(line, "%s要求是「%s」，得到的是「%s」（可能为空，请先判空或用 非空(...)）", context, expected, scTypeDisplay(info.Typ))
+			_ = inner
 			return
 		}
 	}
@@ -339,8 +607,191 @@ func scTypeDisplay(t string) string {
 
 // ---------- 检查入口 ----------
 
+type staticFuncEntry struct {
+	fn    *FuncDefStmt
+	class string
+}
+
+func (c *staticChecker) localUnannotatedFuncs(prog *Block) []staticFuncEntry {
+	var out []staticFuncEntry
+	for _, st := range prog.Stmts {
+		switch x := st.(type) {
+		case *FuncDefStmt:
+			if x.ReturnType == "" {
+				out = append(out, staticFuncEntry{fn: x})
+			}
+		case *ClassDefStmt:
+			for _, m := range x.Methods {
+				if m.ReturnType == "" {
+					out = append(out, staticFuncEntry{fn: m, class: x.Name})
+				}
+			}
+		}
+	}
+	return out
+}
+
+// funcReturnType 返回函数的静态返回类型：显式标注优先，其次查返回值推断。
+func (c *staticChecker) funcReturnType(f *FuncDefStmt) string {
+	if f == nil {
+		return "任意"
+	}
+	if f.ReturnType != "" {
+		return scNormType(f.ReturnType)
+	}
+	if c.funcReturns != nil {
+		if t, ok := c.funcReturns[f]; ok && t != "" {
+			return t
+		}
+	}
+	if c.inferred != nil {
+		if t, ok := c.inferred[f]; ok && t != "" {
+			return t
+		}
+	}
+	return "任意"
+}
+
+// inferFunctionReturns 对未标注返回类型的函数做迭代推断：
+//   - 先在函数体里收集每个「返」表达式的类型并合并；
+//   - 调用另一个未标注函数时用上一轮的推断结果，最多迭代 10 轮直到稳定；
+//   - 互相递归且有基准返回值的函数也能收敛；无法确定的最终按「任意」处理。
+func (c *staticChecker) inferFunctionReturns(prog *Block) {
+	local := c.localUnannotatedFuncs(prog)
+	if len(local) == 0 {
+		return
+	}
+	hints := make(map[*FuncDefStmt]string, len(local))
+	for _, e := range local {
+		hints[e.fn] = scUnknownType
+	}
+	for iter := 0; iter < 10; iter++ {
+		baseReturns := make(map[*FuncDefStmt]string)
+		for k, v := range c.funcReturns {
+			baseReturns[k] = v
+		}
+		for _, e := range local {
+			baseReturns[e.fn] = hints[e.fn]
+		}
+		dry := &staticChecker{
+			funcs:            c.funcs,
+			classes:          c.classes,
+			interfaces:       c.interfaces,
+			enums:            c.enums,
+			globalDecls:      c.globalDecls,
+			fieldTypes:       c.fieldTypes,
+			inferred:         hints,
+			funcReturns:      baseReturns,
+			silent:           true,
+			collectReturn:    true,
+			returnAccum:      map[*FuncDefStmt]string{},
+			project:          c.project,
+			unit:             c.unit,
+			processedImports: c.processedImports,
+		}
+		// 放一层外层环境，让 lookup 能看到 globalDecls（与正常运行时的环境层数一致）。
+		dry.envs = []map[string]*staticVar{{}}
+		for _, e := range local {
+			dry.currentFunc = e.fn
+			dry.checkFunc(e.fn, e.class)
+			dry.currentFunc = nil
+		}
+		changed := false
+		for _, e := range local {
+			got := dry.returnAccum[e.fn]
+			if got == "" {
+				got = "空"
+			}
+			if got != hints[e.fn] {
+				hints[e.fn] = got
+				changed = true
+			}
+		}
+		if !changed {
+			break
+		}
+	}
+	for _, e := range local {
+		t := hints[e.fn]
+		if t == "" || t == scUnknownType {
+			t = "任意"
+		}
+		c.funcReturns[e.fn] = t
+		c.inferred[e.fn] = t
+		c.inferredCount++
+	}
+}
+
+// narrowingsFor 从条件表达式提取类型收窄：真分支处理「x != 空」/「非空(x)」，
+// 假分支处理「x == 空」。返回变量名 → 收窄后的非空类型。
+func (c *staticChecker) narrowingsFor(cond Expr, truth bool) map[string]string {
+	out := map[string]string{}
+	add := func(name, t string) {
+		if inner, ok := scNullableInner(t); ok {
+			out[name] = inner
+		}
+	}
+	switch x := cond.(type) {
+	case *BinOp:
+		eq := x.Op == "==" || x.Op == "等于"
+		ne := x.Op == "!=" || x.Op == "不等于"
+		if !eq && !ne {
+			return out
+		}
+		var v *Var
+		if lv, ok := x.L.(*Var); ok {
+			if lit, ok2 := x.R.(*Literal); ok2 && lit.Val == nil {
+				v = lv
+			}
+		}
+		if rv, ok := x.R.(*Var); ok {
+			if lit, ok2 := x.L.(*Literal); ok2 && lit.Val == nil {
+				v = rv
+			}
+		}
+		if v == nil {
+			return out
+		}
+		nonNilBranch := (ne && truth) || (eq && !truth)
+		if nonNilBranch {
+			if sv := c.lookup(v.Name); sv != nil {
+				add(v.Name, sv.Typ)
+			}
+		}
+	case *CallExpr:
+		if truth {
+			if fv, ok := x.Fn.(*Var); ok && fv.Name == "非空" && len(x.Args) == 1 {
+				if av, ok2 := x.Args[0].(*Var); ok2 {
+					if sv := c.lookup(av.Name); sv != nil {
+						add(av.Name, sv.Typ)
+					}
+				}
+			}
+		}
+	}
+	return out
+}
+
+func (c *staticChecker) stmtBlockNarrowed(block *Block, narrow map[string]string) {
+	if block == nil {
+		return
+	}
+	c.pushEnv()
+	for name, typ := range narrow {
+		c.define(name, &staticVar{Typ: typ})
+	}
+	for _, s := range block.Stmts {
+		c.stmt(s)
+	}
+	c.popEnv()
+}
+
 func (c *staticChecker) run(prog *Block) {
 	c.envs = append(c.envs, map[string]*staticVar{})
+	if c.project != nil && c.unit != nil {
+		c.bindImports(prog)
+	}
+	c.inferFunctionReturns(prog)
 	for _, st := range prog.Stmts {
 		c.stmt(st)
 	}
@@ -427,16 +878,15 @@ func (c *staticChecker) stmt(st Stmt) {
 	case *IfStmt:
 		for _, arm := range x.Arms {
 			c.infer(arm.Cond)
-			if arm.Body != nil {
-				for _, s := range arm.Body.Stmts {
-					c.stmt(s)
-				}
-			}
+			narrow := c.narrowingsFor(arm.Cond, true)
+			c.stmtBlockNarrowed(arm.Body, narrow)
 		}
 		if x.Else != nil {
-			for _, s := range x.Else.Stmts {
-				c.stmt(s)
+			narrow := map[string]string{}
+			if len(x.Arms) == 1 {
+				narrow = c.narrowingsFor(x.Arms[0].Cond, false)
 			}
+			c.stmtBlockNarrowed(x.Else, narrow)
 		}
 	case *WhileStmt:
 		c.infer(x.Cond)
@@ -449,11 +899,10 @@ func (c *staticChecker) stmt(st Stmt) {
 		c.loopDepth--
 	case *ForInStmt:
 		it := c.infer(x.Iter)
-		elem := "任意"
-		if scNormType(it.Typ) == "文" {
-			elem = "文"
+		if _, ok := scNullableInner(it.Typ); ok {
+			c.issue(x.Line, "「遍历」的对象可能为空（%s），请先用 非空(...) 或判空", scTypeDisplay(it.Typ))
 		}
-		c.define(x.Name, &staticVar{Typ: elem})
+		c.define(x.Name, &staticVar{Typ: scIterElem(it.Typ)})
 		c.loopDepth++
 		if x.Body != nil {
 			for _, s := range x.Body.Stmts {
@@ -479,8 +928,12 @@ func (c *staticChecker) stmt(st Stmt) {
 		c.checkFunc(x, "")
 	case *ClassDefStmt:
 		c.checkClass(x)
-	case *InterfaceDefStmt, *EnumDefStmt, *ImportStmt, *ExportStmt, *ModuleDeclStmt:
-		// 这些声明在收集阶段登记；模块导入在当前单文件检查里按「任意」处理。
+	case *InterfaceDefStmt, *EnumDefStmt, *ExportStmt, *ModuleDeclStmt:
+		// 这些声明在收集阶段登记；导出名单在跨模块检查时统一核对。
+	case *ImportStmt:
+		if c.project != nil && c.unit != nil {
+			c.processImportStmt(x)
+		}
 	case *TryStmt:
 		if x.Try != nil {
 			for _, s := range x.Try.Stmts {
@@ -518,6 +971,21 @@ func (c *staticChecker) stmt(st Stmt) {
 			}
 		}
 	case *ReturnStmt:
+		if c.collectReturn && c.currentFunc != nil {
+			typ := "空"
+			if x.Val != nil {
+				typ = scNormType(c.infer(x.Val).Typ)
+				if typ == "" {
+					typ = "任意"
+				}
+			}
+			if old := c.returnAccum[c.currentFunc]; old == "" {
+				c.returnAccum[c.currentFunc] = typ
+			} else {
+				c.returnAccum[c.currentFunc] = scMergeTypes(old, typ)
+			}
+			return
+		}
 		if len(c.returnStack) == 0 {
 			c.issue(x.Line, "「返」只能写在法（函数）里面")
 			if x.Val != nil {
@@ -591,7 +1059,7 @@ func (c *staticChecker) stmtAssign(a *AssignStmt) {
 			}
 			return
 		}
-		t := info.Typ
+		t := scNormType(info.Typ)
 		if t == "" {
 			t = "任意"
 		}
@@ -603,28 +1071,52 @@ func (c *staticChecker) stmtAssign(a *AssignStmt) {
 		return
 	}
 
-	// 多变量解构声明：只登记名字，元素类型暂按「任意」。
+	// 多变量解构声明：从已知容器推断元素类型，否则按「任意」。
+	elem := scIterElem(info.Typ)
 	for _, n := range names {
 		if old := c.lookup(n); old != nil && old.IsConst && !a.Const {
 			c.issue(a.Line, "常量「%s」不能重新赋值", n)
 			continue
 		}
-		c.define(n, &staticVar{Typ: "任意", IsConst: a.Const})
+		c.define(n, &staticVar{Typ: elem, IsConst: a.Const})
 	}
 }
 
 func (c *staticChecker) checkClass(cls *ClassDefStmt) {
 	c.pushEnv()
 	c.define("自我", &staticVar{Typ: cls.Name})
+	if c.fieldTypes[cls.Name] == nil {
+		c.fieldTypes[cls.Name] = map[string]string{}
+	}
 	for _, f := range cls.Fields {
 		if f.Default != nil {
-			c.infer(f.Default)
+			it := c.infer(f.Default)
+			if t := scNormType(it.Typ); t != "" && t != "任意" {
+				c.fieldTypes[cls.Name][f.Name] = t
+			}
 		}
 	}
 	for _, m := range cls.Methods {
 		c.checkFunc(m, cls.Name)
 	}
 	c.popEnv()
+}
+
+// fieldTypeOf 查类（含父类）字段的静态类型；查不到返回「任意」。
+func (c *staticChecker) fieldTypeOf(className, field string) string {
+	for cur := className; cur != ""; {
+		if m := c.fieldTypes[cur]; m != nil {
+			if t, ok := m[field]; ok {
+				return t
+			}
+		}
+		cls := c.classes[cur]
+		if cls == nil {
+			break
+		}
+		cur = cls.Parent
+	}
+	return "任意"
 }
 
 // ---------- 表达式类型推断 ----------
@@ -750,32 +1242,66 @@ func (c *staticChecker) infer(e Expr) staticInfo {
 					c.issue(x.Line, "一元运算「%s」需要数字，得到的是「%s」", x.Op, scTypeDisplay(it.Typ))
 				}
 			}
+			if it.HasNum && (x.Op == "-" || x.Op == "+") {
+				num := it.Num
+				if x.Op == "-" {
+					num = -num
+				}
+				return staticInfo{Typ: "数", HasNum: true, Num: num}
+			}
 			return staticInfo{Typ: "数"}
 		}
 		return staticInfo{Typ: "任意"}
 	case *ListLit:
+		elem := ""
 		for _, it := range x.Items {
-			c.infer(it)
+			info := c.infer(it)
+			elem = scMergeTypes(elem, info.Typ)
 		}
-		return staticInfo{Typ: "列"}
+		if elem == "" {
+			elem = "任意"
+		}
+		return staticInfo{Typ: "列<" + elem + ">"}
 	case *DictLit:
+		kt, vt := "", ""
 		for i := range x.Keys {
-			c.infer(x.Keys[i])
-			c.infer(x.Vals[i])
+			ki := c.infer(x.Keys[i])
+			vi := c.infer(x.Vals[i])
+			kt = scMergeTypes(kt, ki.Typ)
+			vt = scMergeTypes(vt, vi.Typ)
 		}
-		return staticInfo{Typ: "典"}
+		if kt == "" {
+			kt = "任意"
+		}
+		if vt == "" {
+			vt = "任意"
+		}
+		return staticInfo{Typ: "典<" + kt + "," + vt + ">"}
 	case *IndexExpr:
 		obj := c.infer(x.Obj)
 		c.infer(x.Idx)
-		switch scNormType(obj.Typ) {
-		case "文":
-			return staticInfo{Typ: "文"}
-		case "列":
+		if _, ok := scNullableInner(obj.Typ); ok {
+			c.issue(x.Line, "类型「%s」可能为空，不能直接下标取值", scTypeDisplay(obj.Typ))
 			return staticInfo{Typ: "任意"}
-		case "典":
-			return staticInfo{Typ: "任意"}
-		case "数", "真假", "空", "整数8", "整数16", "整数32", "整数64", "无符号8", "无符号16", "无符号32", "无符号64":
-			c.issue(x.Line, "类型「%s」不能用下标取值", scTypeDisplay(obj.Typ))
+		}
+		lt, ok := parseLSType(obj.Typ)
+		if ok {
+			switch lt.Name {
+			case "文":
+				return staticInfo{Typ: "文"}
+			case "列":
+				if len(lt.Args) == 1 {
+					return staticInfo{Typ: lt.Args[0].String()}
+				}
+				return staticInfo{Typ: "任意"}
+			case "典":
+				if len(lt.Args) == 2 {
+					return staticInfo{Typ: lt.Args[1].String()}
+				}
+				return staticInfo{Typ: "任意"}
+			case "数", "真假", "空", "整数8", "整数16", "整数32", "整数64", "无符号8", "无符号16", "无符号32", "无符号64":
+				c.issue(x.Line, "类型「%s」不能用下标取值", scTypeDisplay(obj.Typ))
+			}
 		}
 		return staticInfo{Typ: "任意"}
 	case *SliceExpr:
@@ -786,11 +1312,20 @@ func (c *staticChecker) infer(e Expr) staticInfo {
 		if x.Stop != nil {
 			c.infer(x.Stop)
 		}
-		switch scNormType(obj.Typ) {
-		case "文":
-			return staticInfo{Typ: "文"}
-		case "列":
-			return staticInfo{Typ: "列"}
+		if _, ok := scNullableInner(obj.Typ); ok {
+			c.issue(x.Line, "类型「%s」可能为空，不能直接切片", scTypeDisplay(obj.Typ))
+			return staticInfo{Typ: "任意"}
+		}
+		if lt, ok := parseLSType(obj.Typ); ok {
+			switch lt.Name {
+			case "文":
+				return staticInfo{Typ: "文"}
+			case "列":
+				if len(lt.Args) == 1 {
+					return staticInfo{Typ: "列<" + lt.Args[0].String() + ">"}
+				}
+				return staticInfo{Typ: "列"}
+			}
 		}
 		return staticInfo{Typ: "任意"}
 	case *CallExpr:
@@ -854,17 +1389,17 @@ func (c *staticChecker) infer(e Expr) staticInfo {
 			c.define(x.Var, &staticVar{Typ: "数"})
 		} else {
 			it := c.infer(x.Iter)
-			et := "任意"
-			if scNormType(it.Typ) == "文" {
-				et = "文"
-			}
-			c.define(x.Var, &staticVar{Typ: et})
+			c.define(x.Var, &staticVar{Typ: scIterElem(it.Typ)})
 		}
-		c.infer(x.Elm)
+		ei := c.infer(x.Elm)
 		if x.Cond != nil {
 			c.infer(x.Cond)
 		}
-		return staticInfo{Typ: "列"}
+		et := scNormType(ei.Typ)
+		if et == "" {
+			et = "任意"
+		}
+		return staticInfo{Typ: "列<" + et + ">"}
 	case *DictComp:
 		if x.Range {
 			c.infer(x.Start)
@@ -875,18 +1410,21 @@ func (c *staticChecker) infer(e Expr) staticInfo {
 			c.define(x.Var, &staticVar{Typ: "数"})
 		} else {
 			it := c.infer(x.Iter)
-			et := "任意"
-			if scNormType(it.Typ) == "文" {
-				et = "文"
-			}
-			c.define(x.Var, &staticVar{Typ: et})
+			c.define(x.Var, &staticVar{Typ: scIterElem(it.Typ)})
 		}
-		c.infer(x.Key)
-		c.infer(x.Val)
+		ki := c.infer(x.Key)
+		vi := c.infer(x.Val)
 		if x.Cond != nil {
 			c.infer(x.Cond)
 		}
-		return staticInfo{Typ: "典"}
+		kt, vt := scNormType(ki.Typ), scNormType(vi.Typ)
+		if kt == "" {
+			kt = "任意"
+		}
+		if vt == "" {
+			vt = "任意"
+		}
+		return staticInfo{Typ: "典<" + kt + "," + vt + ">"}
 	}
 	return staticInfo{Typ: "任意"}
 }
@@ -895,6 +1433,17 @@ func (c *staticChecker) inferBinOp(x *BinOp, l, r staticInfo) staticInfo {
 	lt, rt := scNormType(l.Typ), scNormType(r.Typ)
 	known := func(t string) bool { return t != "" && t != "任意" }
 	isObj := func(t string) bool { return c.classes[t] != nil || c.interfaces[t] != nil }
+	skipNullCheck := x.Op == "==" || x.Op == "!=" || x.Op == "&&" || x.Op == "||" || x.Op == "且" || x.Op == "或"
+	if !skipNullCheck {
+		if _, ok := scNullableInner(lt); ok {
+			c.issue(x.Line, "运算「%s」的左边可能为空（%s），请先判空或用 非空(...)", x.Op, scTypeDisplay(lt))
+			return staticInfo{Typ: "任意"}
+		}
+		if _, ok := scNullableInner(rt); ok {
+			c.issue(x.Line, "运算「%s」的右边可能为空（%s），请先判空或用 非空(...)", x.Op, scTypeDisplay(rt))
+			return staticInfo{Typ: "任意"}
+		}
+	}
 	switch x.Op {
 	case "+":
 		if !known(lt) || !known(rt) || isObj(lt) || isObj(rt) {
@@ -937,17 +1486,10 @@ func (c *staticChecker) inferCall(x *CallExpr) staticInfo {
 	if v, ok := x.Fn.(*Var); ok {
 		if fn := c.funcs[v.Name]; fn != nil {
 			c.checkCallArgs(fn.Name, fn.Params, x.Args, x.Line, fmt.Sprintf("调用函数「%s」", fn.Name))
-			ret := scNormType(fn.ReturnType)
-			if ret == "" {
-				ret = "任意"
-			}
-			return staticInfo{Typ: ret}
+			return staticInfo{Typ: c.funcReturnType(fn)}
 		}
-		if bt, ok := scBuiltinReturn(v.Name); ok {
-			for _, a := range x.Args {
-				c.infer(a)
-			}
-			return staticInfo{Typ: bt}
+		if bt, handled := c.inferBuiltinCall(v.Name, x.Args, x.Line); handled {
+			return bt
 		}
 		// 变量里存函数：不深入检查参数，仍然检查实参表达式。
 		for _, a := range x.Args {
@@ -956,18 +1498,24 @@ func (c *staticChecker) inferCall(x *CallExpr) staticInfo {
 		return staticInfo{Typ: "任意"}
 	}
 
-	// 方法调用：对象类型已知是类/接口时检查方法签名。
+	// 方法调用：对象类型已知是类/接口/模块时检查签名。
 	if m, ok := x.Fn.(*MemberExpr); ok {
+		if mi, handled := c.inferModuleCall(m, x.Args, x.Line); handled {
+			return mi
+		}
 		obj := c.infer(m.Obj)
 		ot := scNormType(obj.Typ)
+		if _, isNull := scNullableInner(ot); isNull {
+			c.issue(x.Line, "类型「%s」可能为空，不能直接调用方法「%s」", scTypeDisplay(ot), m.Name)
+			for _, a := range x.Args {
+				c.infer(a)
+			}
+			return staticInfo{Typ: "任意"}
+		}
 		if cls := c.classes[ot]; cls != nil {
 			if meth := c.findMethod(cls.Name, m.Name); meth != nil {
 				c.checkCallArgs(cls.Name+"."+m.Name, meth.Params, x.Args, x.Line, fmt.Sprintf("调用方法「%s.%s」", cls.Name, m.Name))
-				ret := scNormType(meth.ReturnType)
-				if ret == "" {
-					ret = "任意"
-				}
-				return staticInfo{Typ: ret}
+				return staticInfo{Typ: c.funcReturnType(meth)}
 			}
 			if c.classHasMember(cls.Name, m.Name) {
 				for _, a := range x.Args {
@@ -1003,6 +1551,9 @@ func (c *staticChecker) inferCall(x *CallExpr) staticInfo {
 }
 
 func (c *staticChecker) inferMember(x *MemberExpr) staticInfo {
+	if mi, handled := c.inferModuleMember(x); handled {
+		return mi
+	}
 	// 枚举成员：Color.红
 	if v, ok := x.Obj.(*Var); ok {
 		if ed := c.enums[v.Name]; ed != nil {
@@ -1017,12 +1568,16 @@ func (c *staticChecker) inferMember(x *MemberExpr) staticInfo {
 	}
 	obj := c.infer(x.Obj)
 	ot := scNormType(obj.Typ)
+	if _, isNull := scNullableInner(ot); isNull {
+		c.issue(x.Line, "类型「%s」可能为空，不能直接访问成员「%s」", scTypeDisplay(ot), x.Name)
+		return staticInfo{Typ: "任意"}
+	}
 	if cls := c.classes[ot]; cls != nil {
 		if c.classHasMember(cls.Name, x.Name) {
 			if c.findMethod(cls.Name, x.Name) != nil {
 				return staticInfo{Typ: "法"}
 			}
-			return staticInfo{Typ: "任意"}
+			return staticInfo{Typ: c.fieldTypeOf(cls.Name, x.Name)}
 		}
 		c.issue(x.Line, "类「%s」没有成员「%s」", cls.Name, x.Name)
 		return staticInfo{Typ: "任意"}
@@ -1036,6 +1591,113 @@ func (c *staticChecker) inferMember(x *MemberExpr) staticInfo {
 		c.issue(x.Line, "接口「%s」没有成员「%s」", ot, x.Name)
 	}
 	return staticInfo{Typ: "任意"}
+}
+
+type scBuiltinSig struct {
+	Min, Max int
+	Params   []string // 对应位置的参数期望类型；空串/「任意」只推断不强制
+	Ret      string
+}
+
+var scBuiltinSigs = map[string]scBuiltinSig{
+	"长度":       {1, 1, []string{""}, "数"},
+	"转数":       {1, 1, []string{""}, "数"},
+	"转文":       {1, 1, []string{""}, "文"},
+	"范围":       {1, 3, []string{"数", "数", "数"}, "列<数>"},
+	"绝对":       {1, 1, []string{"数"}, "数"},
+	"取整":       {1, 1, []string{"数"}, "数"},
+	"平方根":      {1, 1, []string{"数"}, "数"},
+	"随机":       {2, 2, []string{"数", "数"}, "数"},
+	"时间":       {0, 0, nil, "数"},
+	"类型":       {1, 1, []string{""}, "文"},
+	"字符":       {1, 1, []string{"数"}, "文"},
+	"编码":       {1, 1, []string{"文"}, "数"},
+	"读文":       {1, 1, []string{"文"}, "文"},
+	"写文":       {2, 2, []string{"文", "任意"}, "空"},
+	"版本":       {0, 0, nil, "文"},
+	"引擎版本":     {0, 0, nil, "文"},
+	"版本比较":     {2, 2, []string{"文", "文"}, "数"},
+	"系统名称":     {0, 0, nil, "文"},
+	"处理器架构":    {0, 0, nil, "文"},
+	"Win32可用":  {0, 0, nil, "真假"},
+	"Win32进程号": {0, 0, nil, "数"},
+	"包含":       {2, 2, nil, "真假"},
+	"查找":       {2, 2, nil, "数"},
+	"切片":       {2, 3, nil, "任意"},
+	"排序":       {1, 1, []string{""}, "列"},
+	"反转":       {1, 1, []string{""}, "任意"},
+	"附加":       {2, 2, nil, "列"},
+	"插入":       {3, 3, nil, "列"},
+	"删除":       {1, 2, nil, "任意"},
+	"移出":       {1, 1, []string{""}, "任意"},
+	"求和":       {1, 1, []string{""}, "数"},
+	"最大":       {1, 1, []string{""}, "任意"},
+	"最小":       {1, 1, []string{""}, "任意"},
+	"整数8":      {1, 1, []string{"数"}, "整数8"},
+	"整数16":     {1, 1, []string{"数"}, "整数16"},
+	"整数32":     {1, 1, []string{"数"}, "整数32"},
+	"整数64":     {1, 1, []string{"数"}, "整数64"},
+	"无符号8":     {1, 1, []string{"数"}, "无符号8"},
+	"无符号16":    {1, 1, []string{"数"}, "无符号16"},
+	"无符号32":    {1, 1, []string{"数"}, "无符号32"},
+	"无符号64":    {1, 1, []string{"数"}, "无符号64"},
+}
+
+// inferBuiltinCall 检查内置函数调用：已知签名检查参数个数/类型并返回静态类型。
+// 第二个返回值表示名字是否是「已登记返回类型」的内置函数；未知名字返回 false，
+// 由调用方按动态函数继续处理。
+func (c *staticChecker) inferBuiltinCall(name string, args []Expr, line int) (staticInfo, bool) {
+	if name == "非空" {
+		if len(args) < 1 || len(args) > 2 {
+			c.issue(line, "内置函数「非空」需要 1 到 2 个参数，给了 %d 个", len(args))
+			for _, a := range args {
+				c.infer(a)
+			}
+			return staticInfo{Typ: "任意"}, true
+		}
+		a0 := c.infer(args[0])
+		var a1 staticInfo
+		if len(args) == 2 {
+			a1 = c.infer(args[1])
+		}
+		t0 := scNormType(a0.Typ)
+		if inner, ok := scNullableInner(t0); ok {
+			if len(args) == 2 {
+				c.checkValue(args[1], inner, line, "调用内置函数「非空」的默认值")
+			}
+			return staticInfo{Typ: inner}, true
+		}
+		if t0 == "空" {
+			if len(args) == 2 {
+				return staticInfo{Typ: scNormType(a1.Typ)}, true
+			}
+			return staticInfo{Typ: "任意"}, true
+		}
+		return staticInfo{Typ: t0}, true
+	}
+	if sig, ok := scBuiltinSigs[name]; ok {
+		if len(args) < sig.Min {
+			c.issue(line, "调用内置函数「%s」至少需要 %d 个参数，给了 %d 个", name, sig.Min, len(args))
+		}
+		if len(args) > sig.Max {
+			c.issue(line, "调用内置函数「%s」最多接受 %d 个参数，给了 %d 个", name, sig.Max, len(args))
+		}
+		for i, a := range args {
+			if i < len(sig.Params) && sig.Params[i] != "" && sig.Params[i] != "任意" {
+				c.checkValue(a, sig.Params[i], line, fmt.Sprintf("调用内置函数「%s」第 %d 个参数", name, i+1))
+			} else {
+				c.infer(a)
+			}
+		}
+		return staticInfo{Typ: sig.Ret}, true
+	}
+	if bt, ok := scBuiltinReturn(name); ok {
+		for _, a := range args {
+			c.infer(a)
+		}
+		return staticInfo{Typ: bt}, true
+	}
+	return staticInfo{}, false
 }
 
 // scBuiltinReturn 是常用内置函数的返回类型；未列出的按「任意」处理。
@@ -1064,60 +1726,4 @@ func scBuiltinReturn(name string) (string, bool) {
 		return name, true
 	}
 	return "", false
-}
-
-// ---------- CLI ----------
-
-func staticCheckFile(path string) int {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "六书：找不到文件「%s」\n", path)
-		return 2
-	}
-	src := string(data)
-	h := parseHeader(src)
-	if h.Has {
-		if e := checkHeader(h); e != nil {
-			fmt.Fprintln(os.Stderr, formatErr(e))
-			return 1
-		}
-	}
-
-	var prog *Block
-	var perr *LSErr
-	func() {
-		defer func() {
-			if r := recover(); r != nil {
-				if e, ok := r.(*LSErr); ok {
-					perr = e
-				} else {
-					perr = &LSErr{Msg: fmt.Sprintf("静态检查内部错误：%v", r)}
-				}
-			}
-		}()
-		toks := lex(src)
-		prog = (&Parser{toks: toks}).parseProgram()
-	}()
-	if perr != nil {
-		fmt.Fprintln(os.Stderr, formatErr(perr))
-		return 1
-	}
-
-	c := newStaticChecker(prog)
-	c.run(prog)
-	if len(c.issues) > 0 {
-		// 按行号稳定排序，同一行保持发现顺序。
-		sort.SliceStable(c.issues, func(i, j int) bool { return c.issues[i].Line < c.issues[j].Line })
-		for _, is := range c.issues {
-			if is.Line > 0 {
-				fmt.Fprintf(os.Stderr, "第 %d 行：%s\n", is.Line, is.Msg)
-			} else {
-				fmt.Fprintln(os.Stderr, is.Msg)
-			}
-		}
-		fmt.Fprintf(os.Stderr, "静态检查：未通过（%d 个错误）。\n", len(c.issues))
-		return 1
-	}
-	fmt.Printf("静态检查：通过（函数 %d 个，类型标注 %d 处）。\n", c.checked, c.annotations)
-	return 0
 }

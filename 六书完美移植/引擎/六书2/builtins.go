@@ -455,6 +455,19 @@ func bType(ev *Evaluator, args []Value) Value {
 	return valueTypeName(args[0])
 }
 
+// 2.16：非空(值) 遇到空值抛中文错误并原样返回非空值；非空(值, 默认值) 空时返回默认值。
+func bNonNull(ev *Evaluator, args []Value) Value {
+	argc("非空", args, 1, 2)
+	if args[0] != nil {
+		return args[0]
+	}
+	if len(args) == 2 {
+		return args[1]
+	}
+	errf(0, "「非空」遇到空值")
+	return nil
+}
+
 func bChr(ev *Evaluator, args []Value) Value {
 	argc("字符", args, 1, 1)
 	code := asInt(args[0], 0, "字符() 的编码")
@@ -537,5 +550,6 @@ var builtins = map[string]func(*Evaluator, []Value) Value{
 	"最小": bMin, "绝对": bAbs, "取整": bFloor, "平方根": bSqrt,
 	"随机": bRandom, "时间": bTime, "类型": bType, "字符": bChr,
 	"编码": bOrd, "读文": bReadFile, "写文": bWriteFile,
+	"非空": bNonNull,
 	"版本": bVersion, "引擎版本": bEngineVersion, "版本比较": bCompareVer,
 }

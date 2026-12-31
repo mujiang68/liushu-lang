@@ -1390,10 +1390,63 @@ func (ev *Evaluator) invokeUser(f *UserFunc, args []Value, line int, self *Objec
 
 // matchesType 判断值是否符合类型标注；类型名留空或「任意」表示不检查。
 func (ev *Evaluator) matchesType(v Value, t string) bool {
-	switch t {
+	lt, ok := parseLSType(t)
+	if !ok {
+		// 解析不了的旧式类型串按未知类型处理，保持「不匹配」的保守行为。
+		return strings.TrimSpace(t) == "" || strings.TrimSpace(t) == "任意"
+	}
+	return ev.matchesLSType(v, lt)
+}
+
+// matchesLSType 递归校验类型表达式：基础类型、列<T>、典<K,V>、可空<T>。
+func (ev *Evaluator) matchesLSType(v Value, lt lsType) bool {
+	switch lt.Name {
 	case "", "任意":
 		return true
-	case "数", "数字":
+	case "可空":
+		if len(lt.Args) != 1 {
+			return false
+		}
+		if v == nil {
+			return true
+		}
+		return ev.matchesLSType(v, lt.Args[0])
+	case "列":
+		l, ok := v.(*List)
+		if !ok {
+			return false
+		}
+		if len(lt.Args) == 0 {
+			return true
+		}
+		if len(lt.Args) != 1 {
+			return false
+		}
+		for _, it := range l.Values() {
+			if !ev.matchesLSType(it, lt.Args[0]) {
+				return false
+			}
+		}
+		return true
+	case "典":
+		d, ok := v.(*Dict)
+		if !ok {
+			return false
+		}
+		if len(lt.Args) == 0 {
+			return true
+		}
+		if len(lt.Args) != 2 {
+			return false
+		}
+		ks, vs := d.pairs()
+		for i := range ks {
+			if !ev.matchesLSType(ks[i], lt.Args[0]) || !ev.matchesLSType(vs[i], lt.Args[1]) {
+				return false
+			}
+		}
+		return true
+	case "数":
 		_, ok := v.(float64)
 		return ok
 	case "整数":
@@ -1415,21 +1468,15 @@ func (ev *Evaluator) matchesType(v Value, t string) bool {
 		return llMatchesFixed(v, 32, false)
 	case "无符号64":
 		return llMatchesFixed(v, 64, false)
-	case "文", "文字":
+	case "文":
 		_, ok := v.(string)
 		return ok
-	case "真假", "逻辑":
+	case "真假":
 		_, ok := v.(bool)
-		return ok
-	case "列", "列表":
-		_, ok := v.(*List)
-		return ok
-	case "典", "字典":
-		_, ok := v.(*Dict)
 		return ok
 	case "空":
 		return v == nil
-	case "法", "函数":
+	case "法":
 		switch v.(type) {
 		case *Builtin, *UserFunc, *BoundMethod:
 			return true
@@ -1444,7 +1491,7 @@ func (ev *Evaluator) matchesType(v Value, t string) bool {
 	case "线程":
 		_, ok := v.(*LSThread)
 		return ok
-	case "锁", "互斥锁", "读写锁":
+	case "锁", "读写锁":
 		switch v.(type) {
 		case *LSMutex, *LSRWMutex:
 			return true
@@ -1453,25 +1500,25 @@ func (ev *Evaluator) matchesType(v Value, t string) bool {
 	case "通道":
 		_, ok := v.(*LSChannel)
 		return ok
-	case "原子", "原子数":
+	case "原子":
 		_, ok := v.(*LSAtomic)
 		return ok
 	default:
 		switch x := v.(type) {
 		case *Object:
 			for c := x.Class; c != nil; c = c.Parent {
-				if c.Name == t {
+				if c.Name == lt.Name {
 					return true
 				}
 				for _, iface := range c.Interfaces {
-					if iface.Name == t {
+					if iface.Name == lt.Name {
 						return true
 					}
 				}
 			}
 			return false
 		case *EnumVal:
-			return x.Def.Name == t
+			return x.Def.Name == lt.Name
 		}
 		return false
 	}

@@ -234,6 +234,7 @@ func nativeCompileFile(input, output string, target nativeTarget) error {
 		"ast.go": true, "lexer.go": true, "parser.go": true, "eval.go": true, "eval_data.go": true,
 		"value.go": true, "builtins.go": true, "stdlib.go": true, "errors.go": true, "version.go": true,
 		"module.go": true, "ext.go": true,
+		"typeexpr.go":        true,
 		"concurrency.go":     true,
 		"platform.go":        true,
 		"lowlevel.go":        true,
