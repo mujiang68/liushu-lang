@@ -66,6 +66,11 @@ func checkHeader(h Header) *LSErr {
 	if h.Major == 1 && h.Minor <= 5 {
 		return nil
 	}
+	// 六书 3.0 原生后端：当前 3.0 语言语法是 2.17 的兼容子集，
+	// 解释器与 --原生3 都可以直接接受 3.0 版本头（完整 3.0 语法以后另行升级）。
+	if h.Major == 3 && h.Minor <= 0 {
+		return nil
+	}
 	if h.Major != LangMajor {
 		return &LSErr{
 			Msg:  fmt.Sprintf("版本不兼容：程序声明「六书 %d.%d」，本引擎实现的是「六书 %s」（主版本号不同，语法可能不一样）", h.Major, h.Minor, LangVersion),
